@@ -1509,7 +1509,7 @@ document.addEventListener("DOMContentLoaded", function(){
       <div class="monitor-footer-fill">
         <span class="monitor-footer-heartbeat" id="lastHeartbeatFooter">↻ LAST HEARTBEAT: --</span>
         <span class="monitor-footer-wash" id="currentWashNameFooter">CURRENT WASH: --</span>
-        <span class="monitor-footer-updated" id="lastWashFooter">⌁ LAST WASH: --</span>
+        <span class="monitor-footer-updated" id="lastWashFooter">⌁ LAST UPDATED: --</span>
       </div>
     </div>
   </div>
@@ -1962,7 +1962,7 @@ function deviceOnlineFromLastSeen(lastSeenValue){
   if(Number.isNaN(lastSeen.getTime())) return false;
 
   const diffMinutes = (Date.now() - lastSeen.getTime()) / 60000;
-  return diffMinutes < 15;
+  return diffMinutes >= -1 && diffMinutes < 15;
 }
 
 function formatLastSeen(lastSeenValue){
@@ -2017,12 +2017,14 @@ function updateFooterHeartbeat(devices = []){
     }
   });
 
+  const heartbeatEl = document.getElementById("lastHeartbeatFooter");
+  if(heartbeatEl) heartbeatEl.style.color = deviceOnlineFromLastSeen(newestLastSeen) ? "#22c55e" : "#ef4444";
   setFooterValue("lastHeartbeatFooter", "↻ LAST HEARTBEAT", newestLastSeen ? formatFooterDateTime(newestLastSeen) : "--");
 }
 
 function monitorHasActiveWash(devices = []){
   const onlineDevice = (devices || []).find(device => deviceOnlineFromLastSeen(device.last_seen)) || {};
-  const status = String(onlineDevice.wash_status || "ready").toLowerCase();
+  const status = String(onlineDevice.wash_status || "unknown").toLowerCase();
   const queueCount = Number(onlineDevice.wash_queue_count || 0);
 
   return status === "washing" ||
@@ -2035,7 +2037,7 @@ function updateCurrentWashName(name, isActiveWash = false){
   const el = document.getElementById("currentWashNameFooter");
   if(!el) return;
 
-  const label = isActiveWash ? "CURRENT WASH" : "LAST WASH";
+  const label = isActiveWash ? "CURRENT WASH" : "LAST WASH BY";
   el.innerText = `${label}: ${name || "--"}`;
 }
 
@@ -2043,7 +2045,6 @@ function updateFooterLastWash(row){
   const isActiveWash = window.latestMonitorWashIsActive === true;
 
   if(!row){
-    setFooterValue("lastWashFooter", "⌁ LAST WASH", "--");
     updateCurrentWashName("--", isActiveWash);
     return;
   }
@@ -2058,11 +2059,7 @@ function updateFooterLastWash(row){
 
   updateCurrentWashName(washName, isActiveWash);
 
-  setFooterValue(
-    "lastWashFooter",
-    "⌁ LAST WASH",
-    formatFooterDateTime(washTime)
-  );
+
 }
 
 function renderDevices(devices){
@@ -2117,6 +2114,16 @@ function setWashStatus(text, className){
   value.innerHTML = `<span class="status-pill">${escapeText(text || "READY").replaceAll("\n", "<br>")}</span>`;
 }
 
+function monitorControllerStatus(devices = []){
+  const online = devices.filter(d => deviceOnlineFromLastSeen(d.last_seen));
+  const states = online.map(d => String(d.wash_status || "unknown").toLowerCase());
+  for(const state of ["e_stop", "estop", "fault", "controller_offline"]){
+    if(states.includes(state)) return state;
+  }
+  if(!states.length || states.some(s => !["ready", "washing", "active", "running"].includes(s))) return "unknown";
+  return states.find(s => s !== "ready") || "ready";
+}
+
 function getDisplayWashStatus(control, hasOnlineDevice, hasPairedDevice, devices = []){
   if(!hasPairedDevice || !hasOnlineDevice) return { text:"OFFLINE", className:"wash-status-offline" };
   if(!control) return { text:"OFFLINE", className:"wash-status-offline" };
@@ -2125,7 +2132,11 @@ function getDisplayWashStatus(control, hasOnlineDevice, hasPairedDevice, devices
   if(checkLockout(control)) return { text:"LOCKOUT ACTIVE", className:"wash-status-waiting" };
 
   const onlineDevice = (devices || []).find(device => deviceOnlineFromLastSeen(device.last_seen)) || {};
-  const status = String(onlineDevice.wash_status || "ready").toLowerCase();
+  const status = monitorControllerStatus(devices);
+  if(["e_stop", "estop"].includes(status)) return { text:"E-STOP ACTIVE", className:"wash-status-full" };
+  if(status === "fault") return { text:"SYSTEM FAULT", className:"wash-status-full" };
+  if(status === "controller_offline") return { text:"CONTROLLER OFFLINE", className:"wash-status-offline" };
+  if(status === "unknown") return { text:"UNKNOWN", className:"wash-status-offline" };
   const queueCount = Number(onlineDevice.wash_queue_count || 0);
 
   if(status === "washing" || status === "active" || status === "running"){
@@ -2156,7 +2167,9 @@ function renderControl(control, hasOnlineDevice = false, hasPairedDevice = false
 
   const washEnabled = control.wash_enabled !== false;
   const onlineDevice = (window.latestMonitorDevices || []).find(device => deviceOnlineFromLastSeen(device.last_seen)) || {};
-  const physicalEstopActive = String(onlineDevice.wash_status || "").toLowerCase() === "e_stop";
+  const controllerStatus = monitorControllerStatus(window.latestMonitorDevices || []);
+  const physicalEstopActive = ["e_stop", "estop"].includes(controllerStatus);
+  const estopUnknown = !hasOnlineDevice || ["controller_offline", "unknown", "fault"].includes(controllerStatus);
   const estopActive = control.estop_active === true || physicalEstopActive;
   const lockoutEnabled = control.lockout_enabled === true;
 
@@ -2166,7 +2179,7 @@ function renderControl(control, hasOnlineDevice = false, hasPairedDevice = false
   document.getElementById("estopStatus").innerHTML =
     estopActive
       ? '<span class="status-pill warn">ACTIVE</span>'
-      : '<span class="status-pill on">Clear</span>';
+      : estopUnknown ? '<span class="status-pill off">Unknown</span>' : '<span class="status-pill on">Clear</span>';
 
   document.getElementById("lockoutStatus").innerHTML =
     lockoutEnabled
@@ -2185,6 +2198,15 @@ function renderControl(control, hasOnlineDevice = false, hasPairedDevice = false
   } else if(estopActive){
     banner.className = "banner red";
     banner.innerText = "🚨 EMERGENCY STOP ACTIVE";
+  } else if(controllerStatus === "controller_offline"){
+    banner.className = "banner red";
+    banner.innerText = "CONTROLLER OFFLINE — KEYPAD ONLINE";
+  } else if(controllerStatus === "fault"){
+    banner.className = "banner red";
+    banner.innerText = "SYSTEM FAULT";
+  } else if(controllerStatus === "unknown"){
+    banner.className = "banner yellow";
+    banner.innerText = "CONTROLLER STATUS UNKNOWN";
   } else if(!washEnabled){
     banner.className = "banner red";
     banner.innerText = "WASH SYSTEM DISABLED";
@@ -2193,7 +2215,7 @@ function renderControl(control, hasOnlineDevice = false, hasPairedDevice = false
     banner.innerText = "AFTER HOURS LOCKOUT ACTIVE";
   } else {
     banner.className = "banner green";
-    banner.innerText = "SYSTEM ONLINE AND READY";
+    banner.innerText = controllerStatus === "ready" ? "SYSTEM ONLINE AND READY" : "SYSTEM ONLINE — WASHING";
   }
 }
 
@@ -2209,6 +2231,7 @@ function renderNoSite(){
   if(monthlyCountEl) monthlyCountEl.innerText = "0";
   window.latestMonitorWashIsActive = false;
   updateFooterHeartbeat([]);
+  setFooterValue("lastWashFooter", "⌁ LAST UPDATED", "--");
   updateFooterLastWash(null);
   
 
@@ -2607,6 +2630,7 @@ async function fetchDevices(){
     .from("devices")
     .select("*")
     .eq("site_id", activeSiteId)
+    .eq("is_retired", false)
     .order("created_at", { ascending:false });
 
   if(error){
@@ -2732,6 +2756,7 @@ async function loadMonitor(){
     renderDevices(devices || []);
     renderControl(control, hasOnlineDevice, hasPairedDevice);
     updateFooterHeartbeat(devices || []);
+    setFooterValue("lastWashFooter", "⌁ LAST UPDATED", formatFooterDateTime(new Date()));
 
     // Slower cards refresh after the top status has already updated.
     loadMonitorSecondary().catch(err => {
