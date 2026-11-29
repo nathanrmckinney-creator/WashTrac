@@ -2649,29 +2649,25 @@ async function deleteDepartment(){
     }
 
     function isLockoutActive(control){
-      if(!control.lockout_enabled) return false;
+      if(!control || !control.lockout_enabled) return false;
       if(!control.lockout_start || !control.lockout_end) return false;
 
       const selectedDays = safeJsonArray(control.lockout_days);
-
-      if(selectedDays.length && !selectedDays.includes(dayKey())){
-        return false;
-      }
-
       const now = new Date();
+      const days = ["sun","mon","tue","wed","thu","fri","sat"];
+      const today = days[now.getDay()];
+      const yesterday = days[(now.getDay() + 6) % 7];
       const nowMinutes = now.getHours() * 60 + now.getMinutes();
-
       const start = control.lockout_start.split(":");
       const end = control.lockout_end.split(":");
-
       const startMin = parseInt(start[0]) * 60 + parseInt(start[1]);
       const endMin = parseInt(end[0]) * 60 + parseInt(end[1]);
 
       if(startMin <= endMin){
-        return nowMinutes >= startMin && nowMinutes <= endMin;
-      }else{
-        return nowMinutes >= startMin || nowMinutes <= endMin;
+        return selectedDays.includes(today) && nowMinutes >= startMin && nowMinutes <= endMin;
       }
+      return (selectedDays.includes(today) && nowMinutes >= startMin) ||
+             (selectedDays.includes(yesterday) && nowMinutes <= endMin);
     }
 
    async function loadSites(){
@@ -2808,23 +2804,12 @@ async function deleteDepartment(){
     async function fetchRecentActivity(siteId){
       if(!siteId) return [];
 
-      let result = await client
+      const result = await client
         .from("wash_activity")
         .select("*")
         .eq("site_id", siteId)
         .order("event_time", { ascending:false })
         .limit(10);
-
-      if(result.error){
-        console.log("Recent activity event_time error:", result.error);
-
-        result = await client
-          .from("wash_activity")
-          .select("*")
-          .eq("site_id", siteId)
-          .order("created_at", { ascending:false })
-          .limit(10);
-      }
 
       if(result.error){
         console.log("Recent activity error:", result.error);
@@ -2837,28 +2822,12 @@ async function deleteDepartment(){
     async function fetchAllActivity(siteId){
       if(!siteId) return [];
 
-      /*
-        Keep Dashboard usage aligned with Reports.
-        Reports loads the latest 500 wash_activity rows by created_at first,
-        then falls back to event_time only if created_at sorting fails.
-      */
-      let result = await client
+      const result = await client
         .from("wash_activity")
         .select("*")
         .eq("site_id", siteId)
-        .order("created_at", { ascending:false })
+        .order("event_time", { ascending:false })
         .limit(500);
-
-      if(result.error){
-        console.log("All activity created_at error:", result.error);
-
-        result = await client
-          .from("wash_activity")
-          .select("*")
-          .eq("site_id", siteId)
-          .order("event_time", { ascending:false })
-          .limit(500);
-      }
 
       if(result.error){
         console.log("All activity error:", result.error);
