@@ -1675,6 +1675,18 @@
     let dashboardRealtimeChannel = null;
     let dashboardRefreshInProgress = false;
     let lastGoodSystemControl = null;
+    let scheduleDraftDirty = false;
+    let scheduleDraftRevision = 0;
+    const scheduleFieldSelector = '#lockoutStart, #lockoutEnd, #lockoutDaysGrid input';
+    function markScheduleDraft(event){
+      if(event.target.matches(scheduleFieldSelector)){
+        scheduleDraftDirty = true;
+        scheduleDraftRevision++;
+      }
+    }
+    for(const eventName of ['input', 'change', 'keydown', 'pointerdown']){
+      document.addEventListener(eventName, markScheduleDraft);
+    }
     let currentCostPerCar = 0;
     let currentDepartmentCosts = {};
     let currentBillingDepartments = [];
@@ -2762,6 +2774,8 @@ async function deleteDepartment(){
 }
 
     async function switchSite(siteId){
+      scheduleDraftDirty = false;
+      scheduleDraftRevision++;
       currentSiteId = siteId;
       localStorage.setItem("activeSiteId", siteId);
       localStorage.setItem("washtracActiveSiteId", siteId);
@@ -3416,11 +3430,13 @@ async function deleteDepartment(){
 
       document.getElementById("lockoutWindow").innerText = `${control.lockout_start || "--:--"} to ${control.lockout_end || "--:--"}`;
       renderScheduleControlStatus(control);
-      document.getElementById("lockoutStart").value = control.lockout_start || "";
-      document.getElementById("lockoutEnd").value = control.lockout_end || "";
+      if(!scheduleDraftDirty && !document.activeElement?.matches(scheduleFieldSelector)){
+        document.getElementById("lockoutStart").value = control.lockout_start || "";
+        document.getElementById("lockoutEnd").value = control.lockout_end || "";
 
-      setSelectedLockoutDays(control.lockout_days);
-      setSelectedFullDayLockoutDays(control.full_day_lockout_days);
+        setSelectedLockoutDays(control.lockout_days);
+        setSelectedFullDayLockoutDays(control.full_day_lockout_days);
+      }
 
       if(!deviceHealth.isOnline){
         setRemoteWashButtonsEnabled(false);
@@ -3552,6 +3568,7 @@ async function deleteDepartment(){
         return;
       }
 
+      const draftRevision = scheduleDraftRevision;
       const lockout_enabled = !!lastGoodSystemControl?.lockout_enabled;
       const lockout_start = document.getElementById("lockoutStart").value || null;
       const lockout_end = document.getElementById("lockoutEnd").value || null;
@@ -3577,6 +3594,8 @@ async function deleteDepartment(){
         return;
       }
 
+      if(getActiveSiteId() !== activeSiteId) return;
+      if(scheduleDraftRevision === draftRevision) scheduleDraftDirty = false;
       setControlStatus(lockout_enabled ? "Lockout schedule saved and remains enabled." : "Lockout schedule saved. Schedule is still disabled until you press Enable Schedule.");
       scheduleDashboardRefresh();
     }
@@ -3592,6 +3611,7 @@ async function deleteDepartment(){
 
       const confirmed = confirm("Clear the saved lockout schedule? This will turn the automatic schedule off and remove the saved times and selected days.");
       if(!confirmed) return;
+      const draftRevision = scheduleDraftRevision;
 
       const { error } = await client
         .from("site_system_control")
@@ -3612,10 +3632,14 @@ async function deleteDepartment(){
         return;
       }
 
-      document.getElementById("lockoutStart").value = "";
-      document.getElementById("lockoutEnd").value = "";
-      setSelectedLockoutDays([]);
-      setSelectedFullDayLockoutDays([]);
+      if(getActiveSiteId() !== activeSiteId) return;
+      if(scheduleDraftRevision === draftRevision){
+        scheduleDraftDirty = false;
+        document.getElementById("lockoutStart").value = "";
+        document.getElementById("lockoutEnd").value = "";
+        setSelectedLockoutDays([]);
+        setSelectedFullDayLockoutDays([]);
+      }
 
       setControlStatus("Lockout schedule cleared and disabled.");
       scheduleDashboardRefresh(500);
