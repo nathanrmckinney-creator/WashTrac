@@ -404,6 +404,28 @@ async function acceptInviteForUser(user){
   return { ok:true, site_id:invite.site_id };
 }
 
+function showSignupConfirmation(message){
+  // Keep the WashTrac logo and card visible, but replace the signup form
+  // and navigation with a single confirmation message.
+  const title = document.getElementById("pageTitle");
+  const form = document.querySelector(".card form");
+  const inviteBanner = document.getElementById("inviteBanner");
+  const accountLink = document.querySelector(".card .link");
+  const homeButton = document.querySelector(".card .home-btn");
+  const statusBox = document.getElementById("statusBox");
+
+  if(form) form.style.display = "none";
+  if(inviteBanner) inviteBanner.style.display = "none";
+  if(accountLink) accountLink.style.display = "none";
+  if(homeButton) homeButton.style.display = "none";
+
+  title.innerText = "Check Your Email";
+  statusBox.className = "status";
+  statusBox.style.marginTop = "4px";
+  statusBox.style.fontSize = "16px";
+  statusBox.innerText = message;
+}
+
 async function signup(event){
   event.preventDefault();
 
@@ -473,14 +495,14 @@ async function signup(event){
     }
 
       if(isInviteSignup){
-        setStatus(
-          "If this email is not already registered, a confirmation email will be sent. If you already have an account, log in using this same invite link."
-    );
+        showSignupConfirmation(
+          "If this email is eligible for a new account, a confirmation email will be sent. After confirming, log in using the same invitation link to accept your invitation. If you already have an account, log in with that account."
+        );
       }else{
-        setStatus(
-          "If this email is not already registered, a confirmation email will be sent. If you already have an account, please log in or reset your password."
-     );
-    }
+        showSignupConfirmation(
+          "If this email is eligible for a new account, a confirmation email will be sent. If you already have an account, please log in or reset your password."
+        );
+      }
 
   }finally{
     btn.disabled = false;
