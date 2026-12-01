@@ -472,10 +472,14 @@ async function signup(event){
       return;
     }
 
-    if(isInviteSignup){
-      setStatus("Account created. Check your email to confirm it, then log in using this same invite link.", "success");
-    }else{
-      setStatus("Account created. Check your email, confirm it, then login.", "success");
+      if(isInviteSignup){
+        setStatus(
+          "If this email is not already registered, a confirmation email will be sent. If you already have an account, log in using this same invite link."
+    );
+      }else{
+        setStatus(
+          "If this email is not already registered, a confirmation email will be sent. If you already have an account, please log in or reset your password."
+     );
     }
 
   }finally{
