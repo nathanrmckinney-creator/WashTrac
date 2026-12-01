@@ -617,6 +617,35 @@
 
       .detail-grid{grid-template-columns:repeat(3,1fr) !important;}
     }
+  
+    /* Keep the registry inside the available viewport. */
+    .main{min-width:0;width:calc(100% - 220px);max-width:calc(100% - 220px);}
+    .card,.summary,.summary-box,.field,.table-wrap{min-width:0;max-width:100%;}
+    .summary{grid-template-columns:repeat(4,minmax(0,1fr));}
+    .toolbar{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr) auto auto;}
+    .table-wrap{overflow-x:auto !important;}
+    .table-wrap table{table-layout:fixed;width:100%;min-width:0 !important;}
+    .table-wrap th,.table-wrap td{padding:8px 5px !important;font-size:11px !important;overflow-wrap:anywhere;}
+    .table-wrap th{letter-spacing:0;}
+    .table-wrap .inline-code,.table-wrap .admin-extra,.table-wrap .tag{white-space:normal;overflow-wrap:anywhere;}
+    .table-wrap .inline-code{display:inline-block;max-width:100%;padding:2px 3px !important;font-size:10px !important;}
+    .table-wrap .small,.table-wrap .admin-extra{font-size:10px !important;}
+    .table-wrap .tag,.table-wrap .details-btn{padding:5px 4px !important;font-size:10px !important;}
+    .table-wrap th:nth-child(1){width:10%;}
+    .table-wrap th:nth-child(2){width:8%;}
+    .table-wrap th:nth-child(3){width:12%;}
+    .table-wrap th:nth-child(4){width:10%;}
+    .table-wrap th:nth-child(5){width:7%;}
+    .table-wrap th:nth-child(6){width:5%;}
+    .table-wrap th:nth-child(7){width:8%;}
+    .table-wrap th:nth-child(8){width:8%;}
+    .table-wrap th:nth-child(9){width:6%;}
+    .table-wrap th:nth-child(10){width:6%;}
+    .table-wrap th:nth-child(11),.table-wrap th:nth-child(12){width:8%;}
+    .table-wrap th:nth-child(13){width:4%;}
+    @media(max-width:1200px){.table-wrap table{min-width:1050px !important;}.toolbar{grid-template-columns:repeat(2,minmax(0,1fr)) !important;}}
+    @media(max-width:900px){.main{width:100%;max-width:100%;}.summary,.toolbar{grid-template-columns:1fr !important;}}
+    @media(min-width:768px) and (max-width:900px) and (orientation:landscape){.main{width:calc(100% - 220px);}}
   </style>
 </head>
 
@@ -734,7 +763,7 @@ if(!hasAdminSession){
       <div id="statusBox" class="status"></div>
 
       <div class="note">
-        This page self-populates from <span class="inline-code">sites</span>, <span class="inline-code">devices</span>, <span class="inline-code">user_site_access</span>, <span class="inline-code">site_invites</span>, <span class="inline-code">device_pairing_codes</span>, and <span class="inline-code">wash_activity</span>. Missing fields show as “-” until the account/device starts reporting them.
+        This page self-populates from <span class="inline-code">organizations</span>, <span class="inline-code">user_sites</span>, <span class="inline-code">sites</span>, <span class="inline-code">devices</span>, <span class="inline-code">user_site_access</span>, <span class="inline-code">site_invites</span>, <span class="inline-code">device_pairing_codes</span>, and <span class="inline-code">wash_activity</span>. Missing fields show as “-” until the account/device starts reporting them.
       </div>
     </div>
 
@@ -799,6 +828,8 @@ const HEARTBEAT_ONLINE_MINUTES = 5;
 
 let currentUser = null;
 let allSites = [];
+let allOrganizations = [];
+let allOwnerRows = [];
 let allDevices = [];
 let allAccessRows = [];
 let allInviteRows = [];
@@ -915,7 +946,7 @@ function orgIdFromSite(site){
 }
 
 function accountNameFromSite(site){
-  return site?.account_name || site?.organization_name || site?.company_name || site?.business_name || siteName(site);
+  return allOrganizations.find(org => org.id === orgIdFromSite(site))?.name || site?.account_name || site?.organization_name || site?.company_name || site?.business_name || siteName(site);
 }
 
 function setStatus(message,tone=""){
@@ -1069,6 +1100,17 @@ async function loadDevices(){
   return allDevices;
 }
 
+async function loadOrganizationAccounts(){
+  const [orgs, owners] = await Promise.all([
+    client.from("organizations").select("id,name,owner_user_id"),
+    client.from("user_sites").select("*")
+  ]);
+  allOrganizations = orgs.data || [];
+  allOwnerRows = owners.data || [];
+  if(orgs.error) console.log("Organization lookup error:", orgs.error);
+  if(owners.error) console.log("Owner assignment lookup error:", owners.error);
+}
+
 async function loadAccessRows(){
   let result = await client
     .from("user_site_access")
@@ -1089,6 +1131,7 @@ async function loadAccessRows(){
   }
 
   allAccessRows = result.data || [];
+  allAccessRows.forEach(row => rememberUserEmail(row.user_id,row.email));
   return allAccessRows;
 }
 
@@ -1147,20 +1190,25 @@ async function loadLastWashRows(){
 }
 
 function getPrimaryOwnerForSite(siteId){
-  const accessForSite = allAccessRows.filter(row => row.site_id === siteId);
+  const site = allSites.find(row => row.id === siteId);
+  const org = allOrganizations.find(row => row.id === orgIdFromSite(site));
+  const accessForSite = [...allOwnerRows, ...allAccessRows].filter(row => row.site_id === siteId);
+  if(org?.owner_user_id && !accessForSite.some(row => row.user_id === org.owner_user_id && row.role === "owner")){
+    accessForSite.unshift({user_id:org.owner_user_id,role:"owner"});
+  }
   const owner = accessForSite.find(row => String(row.role || "").toLowerCase() === "owner") ||
                 accessForSite.find(row => String(row.role || "").toLowerCase() === "admin") ||
                 accessForSite[0];
 
   const inviteForOwner = owner
-    ? allInviteRows.find(invite => invite.accepted_by === owner.user_id || normalizeEmail(invite.email) === normalizeEmail(userEmailById[owner.user_id]))
+    ? allInviteRows.find(invite => invite.site_id === siteId && (invite.accepted_by === owner.user_id || (userEmailById[owner.user_id] && normalizeEmail(invite.email) === normalizeEmail(userEmailById[owner.user_id]))))
     : null;
 
   const pendingInvite = allInviteRows.find(invite => invite.site_id === siteId && !invite.accepted_at);
   const acceptedInvite = allInviteRows.find(invite => invite.site_id === siteId && invite.accepted_at);
   const bestInvite = inviteForOwner || acceptedInvite || pendingInvite;
 
-  const email = owner ? (userEmailById[owner.user_id] || bestInvite?.email || "") : (bestInvite?.email || "");
+  const email = owner ? (userEmailById[owner.user_id] || owner.email || inviteForOwner?.email || "") : (bestInvite?.email || "");
   const role = owner?.role || bestInvite?.role || "";
 
   return {
@@ -1452,11 +1500,11 @@ function renderAccounts(resetPage = true){
         <td>
           <div class="account-name">${escapeText(row.account_name || "-")}</div>
           <div class="small">Site: ${escapeText(row.site_name || "-")}</div>
-          <div class="small">Org: ${escapeText(row.organization_id || "-")}</div>
+          
         </td>
 
         <td>
-          <div class="strong">${escapeText(row.owner_name || row.owner_role || "Owner/Admin")}</div>
+          <div class="strong">${escapeText(row.owner_name || row.owner_role || "-")}</div>
           <div class="small">Role: ${escapeText(row.owner_role || "-")}</div>
         </td>
 
@@ -1718,6 +1766,7 @@ async function loadUserAccountsPage(){
 
   await Promise.all([
     loadSites(),
+    loadOrganizationAccounts(),
     loadDevices(),
     loadAccessRows(),
     loadInviteRows(),
