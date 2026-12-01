@@ -1949,8 +1949,9 @@ if(!isClientLogin && !isAdminLogin){
       const select = document.getElementById("organizationSelect");
       select.innerHTML = `<option value="">Loading organizations...</option>`;
 
-      // First try the organizations table. If RLS blocks it, fall back to organization_id
-      // values from sites the current login can already see.
+      // The customer onboarding flow assigns the account through user_sites.
+      // Keep organizations as the primary source, but use both assignment
+      // tables when an RLS policy prevents the organizations query.
       const { data, error } = await client
         .from("organizations")
         .select("*")
@@ -1961,7 +1962,7 @@ if(!isClientLogin && !isAdminLogin){
       }
 
       if(error){
-        console.log("Organizations direct load error, using site fallback:", error);
+        console.log("Organizations direct load error, using assignment fallback:", error);
       }
 
       let fallbackRows = [];
@@ -1978,17 +1979,30 @@ if(!isClientLogin && !isAdminLogin){
           fallbackRows = siteResult.data || [];
         }
       }else if(currentUser?.id){
-        const accessResult = await client
-          .from("user_site_access")
-          .select("sites(id,name,organization_id)")
-          .eq("user_id", currentUser.id);
+        const [ownerResult, accessResult] = await Promise.all([
+          client
+            .from("user_sites")
+            .select("organization_id, sites(id,name,organization_id)")
+            .eq("user_id", currentUser.id),
+          client
+            .from("user_site_access")
+            .select("sites(id,name,organization_id)")
+            .eq("user_id", currentUser.id)
+        ]);
+
+        if(ownerResult.error){
+          console.log("Organization fallback from user_sites error:", ownerResult.error);
+        }else{
+          fallbackRows.push(...(ownerResult.data || []).map(row => ({
+            organization_id: row.organization_id,
+            sites: row.sites
+          })));
+        }
 
         if(accessResult.error){
-          console.log("Organization fallback from user site access error:", accessResult.error);
+          console.log("Organization fallback from user_site_access error:", accessResult.error);
         }else{
-          fallbackRows = (accessResult.data || [])
-            .map(row => row.sites)
-            .filter(Boolean);
+          fallbackRows.push(...(accessResult.data || []).map(row => row.sites).filter(Boolean));
         }
       }
 
@@ -2112,29 +2126,66 @@ if(!isClientLogin && !isAdminLogin){
             member_role: "admin"
           }));
       }else{
-        const memberResult = await client
-          .from("user_site_access")
-          .select("site_id, role, sites(*)")
-          .eq("user_id", currentUser.id);
+        // New customer onboarding creates the owner's assignment in user_sites.
+        // Older invitations and shared-site access use user_site_access.
+        // Read both so the Sites page supports both account types without
+        // creating or changing any database assignments.
+        const [ownerResult, accessResult] = await Promise.all([
+          client
+            .from("user_sites")
+            .select("site_id, organization_id, role, sites(*)")
+            .eq("user_id", currentUser.id),
+          client
+            .from("user_site_access")
+            .select("site_id, role, sites(*)")
+            .eq("user_id", currentUser.id)
+        ]);
 
-        if(memberResult.error){
-          console.log("User site access error:", memberResult.error);
-          wrap.innerHTML = `<div class="site-row"><div><div class="site-name">Could not load site access.</div><div class="site-meta">Check user_site_access table and policies.</div></div><div class="pill red">Error</div></div>`;
-          return [];
+        const assignmentErrors = [];
+        if(ownerResult.error){
+          console.log("User sites owner assignment load error:", ownerResult.error);
+          assignmentErrors.push("user_sites");
+        }
+        if(accessResult.error){
+          console.log("User site access load error:", accessResult.error);
+          assignmentErrors.push("user_site_access");
         }
 
-        currentSites = (memberResult.data || [])
-          .map(row => ({
-            ...row.sites,
-            member_role: row.role || "viewer"
-          }))
-          .filter(site => site && site.id);
+        const assignments = [];
+
+        (ownerResult.data || []).forEach(row => {
+          const related = Array.isArray(row.sites) ? row.sites[0] : row.sites;
+          if(related?.id){
+            assignments.push({
+              ...related,
+              organization_id: related.organization_id || row.organization_id || null,
+              member_role: row.role || "owner"
+            });
+          }
+        });
+
+        (accessResult.data || []).forEach(row => {
+          const related = Array.isArray(row.sites) ? row.sites[0] : row.sites;
+          if(related?.id){
+            assignments.push({
+              ...related,
+              member_role: row.role || "viewer"
+            });
+          }
+        });
+
+        currentSites = dedupeSitesById(assignments);
+
+        if(!currentSites.length && assignmentErrors.length === 2){
+          wrap.innerHTML = `<div class="site-row"><div><div class="site-name">Could not load site assignments.</div><div class="site-meta">The account's user_sites and user_site_access assignments could not be read. Check the browser console for the database policy error.</div></div><div class="pill red">Error</div></div>`;
+          return [];
+        }
       }
 
       currentSites = dedupeSitesById(currentSites);
 
       if(!currentSites.length){
-        wrap.innerHTML = `<div class="site-row"><div><div class="site-name">No sites yet.</div><div class="site-meta">Add your first site above.</div></div><div class="pill">0</div></div>`;
+        wrap.innerHTML = `<div class="site-row"><div><div class="site-name">No sites yet.</div><div class="site-meta">No site assignments were found for this login.</div></div><div class="pill">0</div></div>`;
         return [];
       }
 
