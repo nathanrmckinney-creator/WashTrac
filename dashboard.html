@@ -2717,23 +2717,85 @@ async function deleteDepartment(){
       return "";
     }
 
-    const { data, error } = await client
-      .from("user_site_access")
+    // Customer ownership/onboarding creates the primary assignment in
+    // user_sites. Read that table first; user_site_access is a legacy
+    // fallback for older assignments.
+    const primary = await client
+      .from("user_sites")
       .select(`
         site_id,
+        organization_id,
+        can_view_all_sites,
         sites (*)
       `)
       .eq("user_id", userData.user.id);
 
-    if(error){
-      console.log("Assigned sites load error:", error);
-      select.innerHTML = `<option value="">Error loading sites</option>`;
-      return "";
+    if(primary.error){
+      console.log("Primary user_sites load error:", primary.error);
     }
 
-    sites = (data || [])
-      .map(row => row.sites || null)
-      .filter(site => site && site.id);
+    let assignmentRows = !primary.error && Array.isArray(primary.data)
+      ? primary.data
+      : [];
+
+    if(!assignmentRows.length){
+      const fallback = await client
+        .from("user_site_access")
+        .select(`
+          site_id,
+          role,
+          sites (*)
+        `)
+        .eq("user_id", userData.user.id);
+
+      if(fallback.error){
+        console.log("Legacy user_site_access load error:", fallback.error);
+        select.innerHTML = `<option value="">Error loading assigned sites</option>`;
+        return "";
+      }
+
+      assignmentRows = fallback.data || [];
+    }
+
+    sites = assignmentRows
+      .map(row => {
+        if(!row || !row.sites || !row.sites.id) return null;
+        return {
+          ...row.sites,
+          organization_id:
+            row.organization_id ||
+            row.sites.organization_id ||
+            row.sites.org_id ||
+            row.sites.company_id ||
+            ""
+        };
+      })
+      .filter(Boolean);
+
+    // Add the organization name to the dropdown when it is readable.
+    const organizationIds = [...new Set(
+      sites.map(site => site.organization_id).filter(Boolean)
+    )];
+
+    if(organizationIds.length){
+      const { data: organizations, error: organizationError } = await client
+        .from("organizations")
+        .select("id, name")
+        .in("id", organizationIds);
+
+      if(organizationError){
+        console.log("Organization names unavailable for site dropdown:", organizationError);
+      }else{
+        const organizationNames = new Map(
+          (organizations || []).map(org => [org.id, org.name])
+        );
+
+        sites = sites.map(site => ({
+          ...site,
+          organization_name: organizationNames.get(site.organization_id) || ""
+        }));
+      }
+    }
   }
 
   if(!sites.length){
@@ -2749,8 +2811,12 @@ async function deleteDepartment(){
   select.innerHTML = sites.map(site => {
     const siteId = escapeHtml(site.id);
     const orgId = escapeHtml(site.organization_id || site.org_id || site.company_id || "");
-    const name = escapeHtml(site.name || site.site_name || "Unnamed Site");
-    return `<option value="${siteId}" data-org="${orgId}">${name}</option>`;
+    const siteName = site.name || site.site_name || "Unnamed Site";
+    const organizationName = site.organization_name || "";
+    const label = organizationName
+      ? `${organizationName} — ${siteName}`
+      : siteName;
+    return `<option value="${siteId}" data-org="${orgId}">${escapeHtml(label)}</option>`;
   }).join("");
 
   const saved = localStorage.getItem("activeSiteId") || localStorage.getItem("washtracActiveSiteId");
