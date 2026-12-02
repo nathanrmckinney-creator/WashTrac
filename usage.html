@@ -1043,14 +1043,17 @@ async function loadReportSiteSwitcher(){
   }
 
   select.innerHTML = reportsAssignedSites.map(site => {
-    return `<option value="${site.id}">${site.name || site.site_name || "Unnamed Site"}</option>`;
+    const option = document.createElement("option");
+    option.value = site.id;
+    option.textContent = site.name || "Unnamed Site";
+    return option.outerHTML;
   }).join("");
 
   select.value = activeSite.id;
 }
 
 async function switchReportSite(siteId){
-  if(!siteId) return;
+  if(!reportsAssignedSites.some(site => site.id === siteId)) return;
 
   setActiveSiteId(siteId);
 
@@ -1112,61 +1115,36 @@ async function getCurrentUser(){
 }
 
 async function getAssignedSites(){
-  const isAdminLogin = hasAdminAccess();
-
-  if(isAdminLogin){
-    const { data, error } = await client
-      .from("sites")
-      .select("*")
-      .order("name", { ascending:true });
-
-    if(error){
-      console.log("Admin sites load error:", error);
-      return [];
-    }
-
-    return (data || [])
-      .map(site => ({
-        id: site.id || "",
-        name: site.name || site.site_name || "Unnamed Site",
-        organization_id: site.organization_id || site.org_id || site.company_id || "",
-        cost_per_car: parseCostPerCar(site.cost_per_car || site.rate || site.cost || 0),
-        department_costs: normalizeDepartmentCosts(site.department_costs, site.cost_per_car || site.rate || site.cost || 0)
-      }))
-      .filter(site => site.id);
-  }
-
   const user = await getCurrentUser();
-
-  if(!user){
-    return [];
+  if(!user) return [];
+  let query = client.from("sites").select("*");
+  if(user.id === DEMO_USER_ID){
+    query = query.eq("id", DEMO_SITE_ID);
+  }else if(!hasAdminAccess()){
+    const results = await Promise.all([
+      client.from("user_sites").select("site_id").eq("user_id", user.id),
+      client.from("user_site_access").select("site_id").eq("user_id", user.id),
+      client.from("site_members").select("site_id").eq("user_id", user.id)
+    ]);
+    results.forEach(result => {
+      if(result.error) console.log("Report site membership lookup:", result.error);
+    });
+    const ids = [...new Set(results.flatMap(result => result.error ? [] : (result.data || [])).map(row => row.site_id).filter(Boolean))];
+    if(!ids.length) return [];
+    query = query.in("id", ids);
   }
-
-  const { data, error } = await client
-    .from("user_site_access")
-    .select(`
-      site_id,
-      sites (*)
-    `)
-    .eq("user_id", user.id);
-
+  const {data, error} = await query.order("name", {ascending:true});
   if(error){
-    console.log("User site access load error:", error);
+    console.log("Report sites load error:", error);
     return [];
   }
-
-  return (data || [])
-    .map(row => {
-      const site = row.sites || {};
-      return {
-        id: row.site_id || site.id || "",
-        name: site.name || site.site_name || "Unnamed Site",
-        organization_id: site.organization_id || site.org_id || site.company_id || "",
-        cost_per_car: parseCostPerCar(site.cost_per_car || site.rate || site.cost || 0),
-        department_costs: normalizeDepartmentCosts(site.department_costs, site.cost_per_car || site.rate || site.cost || 0)
-      };
-    })
-    .filter(site => site.id);
+  return (data || []).filter(site => site.id).map(site => ({
+    id: site.id,
+    name: site.name || site.site_name || "Unnamed Site",
+    organization_id: site.organization_id || site.org_id || site.company_id || "",
+    cost_per_car: parseCostPerCar(site.cost_per_car || site.rate || site.cost || 0),
+    department_costs: normalizeDepartmentCosts(site.department_costs, site.cost_per_car || site.rate || site.cost || 0)
+  }));
 }
 
 async function getAssignedSiteIds(){
@@ -2721,7 +2699,7 @@ async function saveReportSchedule(){
 
   try{
     const siteInfo = await ensureActiveSiteIsValid();
-    const activeSiteId = siteInfo.activeSiteId || getActiveSiteId();
+    const activeSiteId = siteInfo.activeSiteId;
 
     if(!activeSiteId){
       setStatus("No active site found. Choose a site on the dashboard first.", "error");
