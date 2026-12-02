@@ -1459,7 +1459,7 @@ document.addEventListener("DOMContentLoaded", function(){
         <img src="washtrac-logo.png" alt="WashTrac" class="monitor-brand-logo">
       </div>
 
-      <div id="systemBanner" class="banner green">SYSTEM ONLINE</div>
+      <div id="systemBanner" class="banner yellow">LOADING SYSTEM STATUS</div>
 
       <div class="status-row">
         <div class="card status-card wash-status-card" id="washStatusCard">
@@ -1539,6 +1539,7 @@ let currentCostPerCar = 0;
 let currentDepartmentCosts = {};
 let currentBillingDepartments = [];
 
+const DEMO_SITE_ID = "09ec332c-f734-4f9b-80dd-9fd99668a50e";
 const DEMO_USER_ID = "a3a83bdd-3578-4740-ae73-89ee044f53a3";
 let isDemoUser = false;
 
@@ -2241,109 +2242,56 @@ function renderNoSite(){
 }
 
 async function loadAssignedSites(){
-  const isAdminLogin = hasAdminAccess();
-
-  if(isAdminLogin){
-    const { data: sitesData, error: sitesError } = await client
-      .from("sites")
-      .select("*")
-      .order("name", { ascending:true });
-
-    if(sitesError){
-      console.log("admin sites fetch error:", sitesError);
-      assignedSiteIds = [];
-      return [];
-    }
-
-    assignedSiteIds = (sitesData || []).map(site => site.id).filter(Boolean);
-
-    if(!assignedSiteIds.length){
-      localStorage.removeItem("activeSiteId");
-      localStorage.removeItem("washtracActiveSiteId");
-      return [];
-    }
-
-    const saved = getActiveSiteId();
-    const savedIsAllowed = saved && assignedSiteIds.includes(saved);
-    const nextSiteId = savedIsAllowed ? saved : assignedSiteIds[0];
-
-    if(nextSiteId){
-      setActiveSiteId(nextSiteId);
-    }
-
-    return sitesData || [];
-  }
-
-  const { data: userData, error: userError } = await client.auth.getUser();
-
+  const saved = getActiveSiteId();
+  assignedSiteIds = [];
+  currentSiteId = null;
+  const clearSelection = () => {
+    localStorage.removeItem("activeSiteId");
+    localStorage.removeItem("washtracActiveSiteId");
+    return [];
+  };
+  const {data: userData, error: userError} = await client.auth.getUser();
   if(userError || !userData?.user){
-    localStorage.removeItem("washtracLoggedIn");
-    sessionStorage.removeItem("washtracSessionActive");
+    clearSelection();
     window.location.replace("login.html");
     return [];
   }
-
   const user = userData.user;
   isDemoUser = user.id === DEMO_USER_ID;
   const demoNotice = document.getElementById("demoModeNotice");
   if(demoNotice) demoNotice.style.display = isDemoUser ? "block" : "none";
-  let membershipRows = [];
-  let result = await client
-    .from("site_members")
-    .select("site_id, role")
-    .eq("user_id", user.id);
-
-  if(result.error){
-    console.log("site_members lookup error:", result.error);
-
-    result = await client
-      .from("user_site_access")
-      .select("site_id")
-      .eq("user_id", user.id);
+  const adminResult = isDemoUser ? null : await client.from("admin_users")
+    .select("user_id").eq("user_id", user.id).maybeSingle();
+  const verifiedAdmin = !!adminResult?.data && !adminResult.error;
+  document.querySelectorAll(".admin-only-link").forEach(link => {
+    link.style.display = verifiedAdmin ? "block" : "none";
+  });
+  let query = client.from("sites").select("*");
+  if(isDemoUser){
+    query = query.eq("id", DEMO_SITE_ID);
+  }else if(!verifiedAdmin){
+    const results = await Promise.all([
+      client.from("user_sites").select("site_id").eq("user_id", user.id),
+      client.from("user_site_access").select("site_id").eq("user_id", user.id),
+      client.from("site_members").select("site_id").eq("user_id", user.id)
+    ]);
+    results.forEach(result => {
+      if(result.error) console.log("Monitor site membership lookup:", result.error);
+    });
+    const ids = [...new Set(results.flatMap(result => result.error ? [] : (result.data || []))
+      .map(row => row.site_id).filter(Boolean))];
+    if(!ids.length) return clearSelection();
+    query = query.in("id", ids);
   }
-
-  if(result.error){
-    console.log("site access error:", result.error);
-    assignedSiteIds = [];
-    return [];
-  }
-
-  membershipRows = result.data || [];
-  const siteIds = [...new Set(membershipRows.map(row => row.site_id).filter(Boolean))];
-
-  if(!siteIds.length){
-    assignedSiteIds = [];
-    localStorage.removeItem("activeSiteId");
-    localStorage.removeItem("washtracActiveSiteId");
-    return [];
-  }
-
-  const { data: sitesData, error: sitesError } = await client
-    .from("sites")
-    .select("*")
-    .in("id", siteIds)
-    .order("name", { ascending:true });
-
+  const {data: sitesData, error: sitesError} = await query.order("name", {ascending:true});
   if(sitesError){
-    console.log("sites fetch error:", sitesError);
-    assignedSiteIds = siteIds;
-  }else{
-    assignedSiteIds = (sitesData || []).map(site => site.id).filter(Boolean);
+    console.log("Monitor sites fetch error:", sitesError);
+    return clearSelection();
   }
-
-  if(!assignedSiteIds.length){
-    assignedSiteIds = siteIds;
-  }
-
-  const saved = getActiveSiteId();
-  const savedIsAllowed = saved && assignedSiteIds.includes(saved);
-  const nextSiteId = savedIsAllowed ? saved : (assignedSiteIds[0] || "");
-
-  if(nextSiteId){
-    setActiveSiteId(nextSiteId);
-  }
-
-  return sitesData || siteIds.map(id => ({ id }));
+  assignedSiteIds = (sitesData || []).map(site => site.id).filter(Boolean);
+  if(!assignedSiteIds.length) return clearSelection();
+  setActiveSiteId(assignedSiteIds.includes(saved) ? saved : assignedSiteIds[0]);
+  return sitesData || [];
 }
 
 function hasAccessToActiveSite(){
@@ -2842,31 +2790,36 @@ async function setupRealtime(){
     .on("postgres_changes", {
       event:"INSERT",
       schema:"public",
-      table:"wash_activity"
+      table:"wash_activity",
+      filter:`site_id=eq.${activeSiteId}`
     }, realtimeRefresh)
 
     .on("postgres_changes", {
       event:"UPDATE",
       schema:"public",
-      table:"wash_activity"
+      table:"wash_activity",
+      filter:`site_id=eq.${activeSiteId}`
     }, realtimeRefresh)
 
     .on("postgres_changes", {
       event:"*",
       schema:"public",
-      table:"devices"
+      table:"devices",
+      filter:`site_id=eq.${activeSiteId}`
     }, realtimeRefresh)
 
     .on("postgres_changes", {
       event:"*",
       schema:"public",
-      table:"site_system_control"
+      table:"site_system_control",
+      filter:`site_id=eq.${activeSiteId}`
     }, realtimeRefresh)
 
     .on("postgres_changes", {
       event:"*",
       schema:"public",
-      table:"site_bay_status"
+      table:"site_bay_status",
+      filter:`site_id=eq.${activeSiteId}`
     }, realtimeRefresh)
 
     .subscribe((status) => {
