@@ -2020,78 +2020,9 @@ if(!isClientLogin && !isAdminLogin){
     }
 
     async function acceptPendingInvitesForCurrentUser(){
-      if(hasAdminAccess()) return;
-      if(!currentUser?.email) return;
-
-      const email = normalizeEmail(currentUser.email);
-
-      const { data: invites, error } = await client
-        .from("site_invites")
-        .select("*")
-        .eq("email", email)
-        .is("accepted_at", null);
-
-      if(error){
-        console.log("Pending invite lookup error:", error);
-        return;
-      }
-
-      const now = new Date();
-
-      for(const invite of (invites || [])){
-        if(invite.expires_at && new Date(invite.expires_at) < now){
-          continue;
-        }
-
-        const { data: existingAccess, error: existingError } = await client
-          .from("user_site_access")
-          .select("id")
-          .eq("user_id", currentUser.id)
-          .eq("site_id", invite.site_id)
-          .limit(1);
-
-        if(existingError){
-          console.log("Existing access check error:", existingError);
-          continue;
-        }
-
-        if(!existingAccess || !existingAccess.length){
-          let accessResult = await client
-            .from("user_site_access")
-            .insert([{
-              user_id: currentUser.id,
-              site_id: invite.site_id,
-              role: invite.role || "viewer",
-              email: normalizeEmail(currentUser.email || invite.email)
-            }]);
-
-          // If the email column has not been added yet, retry without email so invite acceptance still works.
-          if(accessResult.error && String(accessResult.error.message || "").toLowerCase().includes("email")){
-            console.log("Accept invite email column missing, retrying without email:", accessResult.error);
-            accessResult = await client
-              .from("user_site_access")
-              .insert([{
-                user_id: currentUser.id,
-                site_id: invite.site_id,
-                role: invite.role || "viewer"
-              }]);
-          }
-
-          if(accessResult.error){
-            console.log("Accept invite access insert error:", accessResult.error);
-            continue;
-          }
-        }
-
-        const { error: acceptError } = await client
-          .from("site_invites")
-          .update({ accepted_at: new Date().toISOString(), accepted_by: currentUser.id })
-          .eq("id", invite.id);
-
-        if(acceptError){
-          console.log("Mark invite accepted error:", acceptError);
-        }
-      }
+      if(hasAdminAccess() || !currentUser?.email) return;
+      const {error} = await client.rpc("accept_site_invitation", {p_invite_code:null});
+      if(error) console.log("Pending invite acceptance error:",error);
     }
 
     async function loadSites(){
@@ -3005,33 +2936,6 @@ if(!isClientLogin && !isAdminLogin){
         lastError = deleteResult.error;
       }else if(deleteResult.data && deleteResult.data.length){
         removed = true;
-      }
-
-      // Some Supabase policies allow UPDATE but silently block DELETE.
-      // Marking accepted_at keeps the invite from showing as pending and prevents future auto-accept.
-      if(!removed){
-        const updatePayload = {
-          accepted_at: new Date().toISOString()
-        };
-
-        if(currentUser?.id && !currentUser.is_admin_session){
-          updatePayload.accepted_by = currentUser.id;
-        }
-
-        const updateResult = await client
-          .from("site_invites")
-          .update(updatePayload)
-          .eq("id", inviteId)
-          .eq("site_id", siteId)
-          .is("accepted_at", null)
-          .select("id");
-
-        if(updateResult.error){
-          console.log("Remove pending invite fallback update error:", updateResult.error);
-          lastError = updateResult.error;
-        }else if(updateResult.data && updateResult.data.length){
-          removed = true;
-        }
       }
 
       if(!removed){
