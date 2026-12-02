@@ -833,7 +833,7 @@ const ACTIVITY_SEARCH_FIELD_IDS = [
 ];
 
 function getActiveSiteId(){
-  return currentSiteId || localStorage.getItem("activeSiteId") || "";
+  return currentSiteId || "";
 }
 
 
@@ -1180,6 +1180,7 @@ async function fetchDevices(siteId){
 async function loadSites(){
   const select = document.getElementById("siteSwitcher");
   if(!select) return "";
+  currentSiteId = null;
 
   select.innerHTML = `<option>Loading sites...</option>`;
 
@@ -1248,28 +1249,19 @@ async function loadSites(){
 
   const userId = userData.user.id;
 
-  let result = await client
-    .from("site_members")
-    .select("site_id, role")
-    .eq("user_id", userId);
-
-  if(result.error){
-    console.log("site_members lookup error:", result.error);
-
-    result = await client
-      .from("user_site_access")
-      .select("site_id")
-      .eq("user_id", userId);
-  }
-
-  const membershipRows = result.data || [];
-  const membershipError = result.error || null;
-
-  if(membershipError){
-    console.log("Site access error:", membershipError);
+  const results = await Promise.all([
+    client.from("user_sites").select("site_id").eq("user_id", userId),
+    client.from("user_site_access").select("site_id").eq("user_id", userId),
+    client.from("site_members").select("site_id").eq("user_id", userId)
+  ]);
+  results.forEach(result => {
+    if(result.error) console.log("Site membership lookup:", result.error);
+  });
+  if(results.every(result => result.error)){
     select.innerHTML = `<option value="">Error loading sites</option>`;
     return "";
   }
+  const membershipRows = results.flatMap(result => result.error ? [] : (result.data || []));
 
   const siteIds = [...new Set(membershipRows.map(row => row.site_id).filter(Boolean))];
 
