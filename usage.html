@@ -1776,7 +1776,7 @@ async function loadUsage(){
     let query = client
       .from("wash_activity")
       .select("*")
-      .order("created_at", { ascending:false })
+      .order("event_time", { ascending:false })
       .limit(500);
 
     let scoped = await applySiteScopeToQuery(query);
@@ -1802,26 +1802,6 @@ async function loadUsage(){
     }
 
     let { data, error } = await scoped.query;
-
-    if(error){
-      console.log("Usage created_at query error:", error);
-
-      query = client
-        .from("wash_activity")
-        .select("*")
-        .order("event_time", { ascending:false })
-        .limit(500);
-
-      scoped = await applySiteScopeToQuery(query);
-
-      if(scoped.noSites || !scoped.query){
-        return;
-      }
-
-      const fallback = await scoped.query;
-      data = fallback.data;
-      error = fallback.error;
-    }
 
     if(error){
       console.log("Usage load error:", error);
