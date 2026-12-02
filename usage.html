@@ -409,27 +409,8 @@ button.secondary{background:#334155;}
 
 <body>
 <script>
-function hasAdminAccess(){
-  return sessionStorage.getItem("washtracAdmin") === "yes" ||
-         localStorage.getItem("washtracAdmin") === "yes";
-}
-
-if(sessionStorage.getItem("washtracAdmin") === "yes"){
-  localStorage.setItem("washtracAdmin", "yes");
-}
-
-const isClientLogin = localStorage.getItem("washtracLoggedIn") === "yes";
-const isAdminLogin = hasAdminAccess();
-
-if(!isClientLogin && !isAdminLogin){
-  window.location.replace("login.html");
-}
-
-document.addEventListener("DOMContentLoaded", function(){
-  document.querySelectorAll(".admin-only-link").forEach(link => {
-    link.style.display = hasAdminAccess() ? "block" : "none";
-  });
-});
+let verifiedAdmin=false;
+function hasAdminAccess(){return verifiedAdmin;}
 </script>
 
 <div class="mobile-topbar">
@@ -778,14 +759,6 @@ const DEMO_USER_ID = "a3a83bdd-3578-4740-ae73-89ee044f53a3";
 const DEMO_SITE_ID = "09ec332c-f734-4f9b-80dd-9fd99668a50e";
 let isDemoUser = false;
 
-window.addEventListener("pageshow", function(event){
-  const isClientLogin = localStorage.getItem("washtracLoggedIn") === "yes";
-  const isAdminLogin = hasAdminAccess();
-if(!isClientLogin && !isAdminLogin){
-    window.location.replace("login.html");
-  }
-});
-
 let departmentUsageChartInstance = null;
 let topCodesChartInstance = null;
 let cachedCodes = [];
@@ -1093,25 +1066,8 @@ function setSiteScopeSummary(message){
 }
 
 async function getCurrentUser(){
-  const isAdminLogin = hasAdminAccess();
-
-  const { data, error } = await client.auth.getUser();
-
-  if(error || !data?.user){
-    console.log("User load error:", error);
-
-    if(isAdminLogin){
-      return {
-        id: "admin-session",
-        email: "admin@washtrac.local",
-        is_admin_session: true
-      };
-    }
-
-    return null;
-  }
-
-  return data.user;
+ const {data,error}=await client.auth.getUser();
+ return error?null:data.user;
 }
 
 async function getAssignedSites(){
@@ -1120,18 +1076,6 @@ async function getAssignedSites(){
   let query = client.from("sites").select("*");
   if(user.id === DEMO_USER_ID){
     query = query.eq("id", DEMO_SITE_ID);
-  }else if(!hasAdminAccess()){
-    const results = await Promise.all([
-      client.from("user_sites").select("site_id").eq("user_id", user.id),
-      client.from("user_site_access").select("site_id").eq("user_id", user.id),
-      client.from("site_members").select("site_id").eq("user_id", user.id)
-    ]);
-    results.forEach(result => {
-      if(result.error) console.log("Report site membership lookup:", result.error);
-    });
-    const ids = [...new Set(results.flatMap(result => result.error ? [] : (result.data || [])).map(row => row.site_id).filter(Boolean))];
-    if(!ids.length) return [];
-    query = query.in("id", ids);
   }
   const {data, error} = await query.order("name", {ascending:true});
   if(error){
@@ -2519,25 +2463,6 @@ function buildReportHtml(columns, codes, departments, billingSummary, rangeLabel
   `;
 }
 
-async function sendReportToEmail(email, subject, html){
-  setManualEmailStatus("Sending report...", "warn");
-
-  const { data, error } = await client.functions.invoke("send-report", {
-    body: { to: email, subject: subject, html: html }
-  });
-
-  if(error){
-    console.log(error);
-    setManualEmailStatus("Email failed. Please check the address and try again.", "error");
-    return false;
-  }
-
-  console.log(data);
-  setManualEmailStatus(`Report sent to ${email}.`, "success");
-  return true;
-}
-
-
 function downloadPdfReport(){
   const report = getReportCodesForSelectedRange();
   if(!report) return;
@@ -2577,34 +2502,23 @@ function downloadPdfReport(){
   }
 }
 
+let manualSending = false;
 async function emailReport(){
-  const report = getReportCodesForSelectedRange();
-  if(!report) return;
-
-  if(!report.codes.length){
-    setManualEmailStatus("No data to email for this date range.", "warn");
-    return;
-  }
-
-  const email = getManualReportEmail();
-  if(!email){
-    setManualEmailStatus("Enter an email address first.", "warn");
-    return;
-  }
-
-  if(!isValidEmailAddress(email)){
-    setManualEmailStatus("Enter a valid email address.", "error");
-    return;
-  }
-
-  if(isDemoUser){
-    setManualEmailStatus("Demo Mode — Report preview completed. Live email delivery is disabled in the public demo.", "success");
-    return;
-  }
-
-  const html = buildReportHtml([], report.codes, report.departments, report.billing || [], report.label, report.scopeLabel);
-
-  await sendReportToEmail(email, "WashTrac Report", html);
+  if(manualSending) return;
+  const email=getManualReportEmail();
+  if(!isValidEmailAddress(email)) return setManualEmailStatus("Enter a valid email address.","error");
+  if(isDemoUser) return setManualEmailStatus("Demo Mode — Live email disabled.","success");
+  manualSending=true;
+  try {
+    setManualEmailStatus("Sending report...","warn");
+    const info=await ensureActiveSiteIsValid();
+    if(!info.activeSiteId) throw new Error("No authorized site");
+    const scope=getReportSiteScope();
+    const {data,error}=await client.functions.invoke("send-report",{body:{to:email,scope,active_site_id:info.activeSiteId,site_ids:scope==="all"?info.siteIds:[info.activeSiteId],range:document.getElementById("reportRange").value,start:document.getElementById("customStartDate").value,end:document.getElementById("customEndDate").value}});
+    if(error){let message="Email failed. Please try again."; try{message=(await error.context.json()).error||message;}catch{} throw new Error(message);}
+    if(!data?.ok) throw new Error("Email failed");
+    setManualEmailStatus(`Report sent to ${email}.`,"success");
+  }catch(e){setManualEmailStatus(e.message||"Email failed","error");}finally{manualSending=false;}
 }
 
 function populateMonthDays(){
@@ -2718,9 +2632,7 @@ async function saveReportSchedule(){
       so the website must UPDATE the existing schedule for this user instead of
       trying to INSERT another row. Admin mode uses the stable system UUID.
     */
-    const scheduleUserId = user.is_admin_session
-      ? "00000000-0000-0000-0000-000000000000"
-      : user.id;
+    const scheduleUserId = user.id;
 
     const selectedSiteIds = reportSiteScope === "all"
       ? (siteInfo.siteIds || [])
@@ -2763,7 +2675,8 @@ async function saveReportSchedule(){
       columns: [],
       include_billing_summary: true,
       enabled: schedule.frequency !== "off",
-      last_sent_at: null,
+      is_active: schedule.frequency !== "off",
+      organization_id: siteInfo.sites.find(s=>s.id===activeSiteId)?.organization_id || null,
       updated_at: new Date().toISOString()
     };
 
@@ -2827,7 +2740,15 @@ async function saveReportSchedule(){
   }
 }
 
-function clearReportSchedule(){
+async function clearReportSchedule(){
+  if(!isDemoUser){
+    const user=await getCurrentUser(); if(!user) return setStatus("Sign in again.","error");
+    const {error}=await client.from("report_schedules").delete().eq("user_id",user.id);
+    if(error) return setStatus("Unable to turn off schedule.","error");
+    const check=await client.from("report_schedules").select("id").eq("user_id",user.id);
+    if(check.error || check.data.length) return setStatus("Schedule cancellation could not be verified.","error");
+  }
+
   localStorage.removeItem("washtracReportSchedule");
 
   document.getElementById("scheduleFrequency").value = "off";
@@ -2944,6 +2865,10 @@ document.querySelectorAll(".schedule-day").forEach(day => {
 
 async function initializeReportsPage(){
   const initialUser = await getCurrentUser();
+  if(!initialUser){window.location.replace("login.html");return;}
+  const admin=await client.from("admin_users").select("user_id").eq("user_id",initialUser.id).maybeSingle();
+  verifiedAdmin=!!admin.data && !admin.error;
+  document.querySelectorAll(".admin-only-link").forEach(link=>link.style.display=verifiedAdmin?"block":"none");
   isDemoUser = !!initialUser && initialUser.id === DEMO_USER_ID;
 
   const demoNotice = document.getElementById("demoModeNotice");
