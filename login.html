@@ -417,139 +417,15 @@ function saveLoginSiteState(siteLinks){
   localStorage.setItem("availableSites", JSON.stringify(siteLinks));
 }
 
-async function getPendingInviteByCode(inviteCode, email){
-  let query = client
-    .from("site_invites")
-    .select("*")
-    .eq("invite_code", inviteCode)
-    .is("accepted_at", null)
-    .limit(1);
-
-  if(email){
-    query = query.eq("email", normalizeEmail(email));
-  }
-
-  const { data, error } = await query;
-
-  if(error){
-    return { invite:null, error };
-  }
-
-  return { invite:(data && data.length ? data[0] : null), error:null };
-}
-
 async function acceptInviteForUser(user){
-  if(!hasInviteLink()){
-    return { accepted:false, skipped:true };
-  }
-
-  if(!user?.id){
-    return { accepted:false, skipped:false, error:"No logged-in user found for invite." };
-  }
-
-  const loginEmail = normalizeEmail(user.email || "");
-  const invitedEmail = normalizeEmail(inviteEmailFromUrl || loginEmail);
-
-  if(inviteEmailFromUrl && loginEmail && loginEmail !== invitedEmail){
-    return {
-      accepted:false,
-      skipped:false,
-      error:`This invite was sent to ${invitedEmail}. Please sign in with that same email.`
-    };
-  }
-
-  const inviteResult = await getPendingInviteByCode(inviteCodeFromUrl, invitedEmail);
-
-  if(inviteResult.error){
-    return {
-      accepted:false,
-      skipped:false,
-      error:inviteResult.error.message || "Could not look up this invite."
-    };
-  }
-
-  const invite = inviteResult.invite;
-
-  if(!invite){
-    return {
-      accepted:false,
-      skipped:false,
-      error:"This invite was not found, already accepted, or removed."
-    };
-  }
-
-  if(invite.expires_at && new Date(invite.expires_at) < new Date()){
-    return {
-      accepted:false,
-      skipped:false,
-      error:"This invite has expired. Ask the site owner to send a new invite."
-    };
-  }
-
-  const { data: existingAccess, error: existingError } = await client
-    .from("user_site_access")
-    .select("id")
-    .eq("user_id", user.id)
-    .eq("site_id", invite.site_id)
-    .limit(1);
-
-  if(existingError){
-    return {
-      accepted:false,
-      skipped:false,
-      error:existingError.message || "Could not check existing site access."
-    };
-  }
-
-  if(!existingAccess || !existingAccess.length){
-    let accessResult = await client
-      .from("user_site_access")
-      .insert([{
-        user_id: user.id,
-        site_id: invite.site_id,
-        role: invite.role || "viewer",
-        email: normalizeEmail(user.email || invite.email)
-      }]);
-
-    if(accessResult.error && String(accessResult.error.message || "").toLowerCase().includes("email")){
-      accessResult = await client
-        .from("user_site_access")
-        .insert([{
-          user_id: user.id,
-          site_id: invite.site_id,
-          role: invite.role || "viewer"
-        }]);
-    }
-
-    if(accessResult.error){
-      return {
-        accepted:false,
-        skipped:false,
-        error:accessResult.error.message || "Could not link this invite to your account."
-      };
-    }
-  }
-
-  const { error: acceptError } = await client
-    .from("site_invites")
-    .update({
-      accepted_at: new Date().toISOString(),
-      accepted_by: user.id
-    })
-    .eq("id", invite.id);
-
-  if(acceptError){
-    return {
-      accepted:false,
-      skipped:false,
-      error:acceptError.message || "Access was linked, but the invite could not be marked accepted."
-    };
-  }
-
-  localStorage.setItem("activeSiteId", invite.site_id);
-  localStorage.setItem("selectedSiteId", invite.site_id);
-
-  return { accepted:true, invite };
+  if(!hasInviteLink()) return {accepted:false,skipped:true};
+  if(!user?.id) return {accepted:false,error:"Sign in first."};
+  const {data,error} = await client.rpc("accept_site_invitation", {p_invite_code:inviteCodeFromUrl});
+  if(error || !data?.ok) return {accepted:false,error:error?.message || "Invitation unavailable or already accepted. Use normal login if you already accepted it."};
+  const siteId = data.site_ids[0];
+  localStorage.setItem("activeSiteId",siteId);
+  localStorage.setItem("selectedSiteId",siteId);
+  return {accepted:true};
 }
 
 async function restoreLoggedInUser(userId) {
