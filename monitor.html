@@ -1646,24 +1646,35 @@ document.addEventListener("click", function(event){
   }
 });
 
-function checkLockout(control){
-  if(!control || !control.lockout_enabled) return false;
-  if(!control.lockout_start || !control.lockout_end) return false;
-
-  const now = new Date();
-  const nowMinutes = now.getHours() * 60 + now.getMinutes();
-
-  const start = String(control.lockout_start).split(":");
-  const end = String(control.lockout_end).split(":");
-
-  const startMin = parseInt(start[0], 10) * 60 + parseInt(start[1], 10);
-  const endMin = parseInt(end[0], 10) * 60 + parseInt(end[1], 10);
-
-  if(startMin <= endMin){
-    return nowMinutes >= startMin && nowMinutes <= endMin;
-  } else {
-    return nowMinutes >= startMin || nowMinutes <= endMin;
+function lockoutDays(value){
+  if(typeof value === "string"){
+    try{ value = JSON.parse(value); }catch(err){ return []; }
   }
+  return Array.isArray(value) ? value : [];
+}
+
+function checkLockout(control, now = new Date()){
+  if(!control || control.lockout_enabled !== true) return false;
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
+    timeZone:"America/Chicago", weekday:"short", hour:"2-digit",
+    minute:"2-digit", hourCycle:"h23"
+  }).formatToParts(now).map(p => [p.type,p.value]));
+  const today = parts.weekday.toLowerCase();
+  const days = ["mon","tue","wed","thu","fri","sat","sun"];
+  if(lockoutDays(control.full_day_lockout_days).includes(today)) return true;
+  const allowed = lockoutDays(control.lockout_days);
+  const minutes = value => {
+    const match = /^(\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?$/.exec(String(value || ""));
+    if(!match || Number(match[1]) > 23 || Number(match[2]) > 59) return null;
+    return Number(match[1])*60 + Number(match[2]);
+  };
+  const start = minutes(control.lockout_start), end = minutes(control.lockout_end);
+  if(start === null || end === null) return false;
+  const current = Number(parts.hour)*60 + Number(parts.minute);
+  const yesterday = days[(days.indexOf(today)+6)%7];
+  if(start <= end) return allowed.includes(today) && current >= start && current <= end;
+  return (allowed.includes(today) && current >= start) ||
+         (allowed.includes(yesterday) && current <= end);
 }
 
 function getBayDotClass(status){
@@ -2024,14 +2035,8 @@ function updateFooterHeartbeat(devices = []){
 }
 
 function monitorHasActiveWash(devices = []){
-  const onlineDevice = (devices || []).find(device => deviceOnlineFromLastSeen(device.last_seen)) || {};
-  const status = String(onlineDevice.wash_status || "unknown").toLowerCase();
-  const queueCount = Number(onlineDevice.wash_queue_count || 0);
-
-  return status === "washing" ||
-         status === "active" ||
-         status === "running" ||
-         queueCount > 0;
+  return devices.some(device => deviceOnlineFromLastSeen(device.last_seen) &&
+    ["washing", "active", "running"].includes(String(device.wash_status || "").toLowerCase()));
 }
 
 function updateCurrentWashName(name, isActiveWash = false){
@@ -2121,16 +2126,14 @@ function monitorControllerStatus(devices = []){
   for(const state of ["e_stop", "estop", "fault", "controller_offline"]){
     if(states.includes(state)) return state;
   }
-  if(!states.length || states.some(s => !["ready", "washing", "active", "running"].includes(s))) return "unknown";
-  return states.find(s => s !== "ready") || "ready";
+  if(!states.length || states.some(s => !["ready", "starting", "washing", "active", "running"].includes(s))) return "unknown";
+  return states.find(s => ["washing", "active", "running"].includes(s)) || (states.includes("starting") ? "starting" : "ready");
 }
 
 function getDisplayWashStatus(control, hasOnlineDevice, hasPairedDevice, devices = []){
   if(!hasPairedDevice || !hasOnlineDevice) return { text:"OFFLINE", className:"wash-status-offline" };
   if(!control) return { text:"OFFLINE", className:"wash-status-offline" };
   if(control.estop_active === true) return { text:"E-STOP ACTIVE", className:"wash-status-full" };
-  if(control.wash_enabled === false) return { text:"DISABLED", className:"wash-status-disabled" };
-  if(checkLockout(control)) return { text:"LOCKOUT ACTIVE", className:"wash-status-waiting" };
 
   const onlineDevice = (devices || []).find(device => deviceOnlineFromLastSeen(device.last_seen)) || {};
   const status = monitorControllerStatus(devices);
@@ -2138,7 +2141,11 @@ function getDisplayWashStatus(control, hasOnlineDevice, hasPairedDevice, devices
   if(status === "fault") return { text:"SYSTEM FAULT", className:"wash-status-full" };
   if(status === "controller_offline") return { text:"CONTROLLER OFFLINE", className:"wash-status-offline" };
   if(status === "unknown") return { text:"UNKNOWN", className:"wash-status-offline" };
+  if(control.wash_enabled === false) return { text:"DISABLED", className:"wash-status-disabled" };
+  if(checkLockout(control)) return { text:"LOCKOUT ACTIVE", className:"wash-status-waiting" };
   const queueCount = Number(onlineDevice.wash_queue_count || 0);
+
+  if(status === "starting") return { text:"STARTING", className:"wash-status-waiting" };
 
   if(status === "washing" || status === "active" || status === "running"){
     if(queueCount >= 2) return { text:"WASHING\nSTACKED 2X", className:"wash-status-full" };
@@ -2183,12 +2190,15 @@ function renderControl(control, hasOnlineDevice = false, hasPairedDevice = false
       : estopUnknown ? '<span class="status-pill off">Unknown</span>' : '<span class="status-pill on">Clear</span>';
 
   document.getElementById("lockoutStatus").innerHTML =
-    lockoutEnabled
-      ? '<span class="status-pill warn">Enabled</span>'
-      : '<span class="status-pill off">Disabled</span>';
+    checkLockout(control)
+      ? '<span class="status-pill off">ACTIVE</span>'
+      : lockoutEnabled ? '<span class="status-pill warn">Enabled</span>'
+      : '<span class="status-pill on">Disabled</span>';
 
   document.getElementById("lockoutWindow").innerText =
-    (control.lockout_start || "--:--") + " to " + (control.lockout_end || "--:--");
+    !lockoutEnabled ? "DISABLED" :
+    (lockoutDays(control.full_day_lockout_days).includes(new Intl.DateTimeFormat("en-US", {timeZone:"America/Chicago", weekday:"short"}).format(new Date()).toLowerCase()) ? "ALL DAY" :
+    (control.lockout_start || "--:--") + " to " + (control.lockout_end || "--:--"));
 
   if(!hasPairedDevice){
     banner.className = "banner red";
@@ -2216,7 +2226,8 @@ function renderControl(control, hasOnlineDevice = false, hasPairedDevice = false
     banner.innerText = "AFTER HOURS LOCKOUT ACTIVE";
   } else {
     banner.className = "banner green";
-    banner.innerText = controllerStatus === "ready" ? "SYSTEM ONLINE AND READY" : "SYSTEM ONLINE — WASHING";
+    banner.innerText = controllerStatus === "ready" ? "SYSTEM ONLINE AND READY" : controllerStatus === "starting" ? "SYSTEM ONLINE — STARTING" : "SYSTEM ONLINE — WASHING";
+    if(controllerStatus === "starting") banner.className = "banner yellow";
   }
 }
 
