@@ -918,26 +918,8 @@ button.danger{
 
 <body>
   <script>
-    function hasAdminAccess(){
-      return sessionStorage.getItem("washtracAdmin") === "yes" ||
-             localStorage.getItem("washtracAdmin") === "yes";
-    }
-
-    if(sessionStorage.getItem("washtracAdmin") === "yes"){
-      localStorage.setItem("washtracAdmin", "yes");
-    }
-
-    const isClientLogin = localStorage.getItem("washtracLoggedIn") === "yes";
-    const isAdminLogin = hasAdminAccess();
-if(!isClientLogin && !isAdminLogin){
-      window.location.replace("login.html");
-    }
-
-    document.addEventListener("DOMContentLoaded", function(){
-      document.querySelectorAll(".admin-only-link").forEach(link => {
-        link.style.display = hasAdminAccess() ? "block" : "none";
-      });
-    });
+    let verifiedPlatformAdmin = false;
+    function hasAdminAccess(){ return verifiedPlatformAdmin; }
   </script>
 
   <div class="mobile-topbar">
@@ -1072,7 +1054,7 @@ if(!isClientLogin && !isAdminLogin){
           </div>
 
           <div class="controls">
-            <button onclick="addSite()">Add Site</button>
+            <button id="addSiteButton" onclick="addSite()" disabled>Add Site</button>
             <button class="secondary" onclick="clearForm()">Clear</button>
           </div>
 
@@ -1143,6 +1125,7 @@ if(!isClientLogin && !isAdminLogin){
     }
 
     let organizations = [];
+    let creatableOrgIds = new Set();
     let currentUser = null;
     let currentSites = [];
     let pendingInvites = [];
@@ -1420,6 +1403,11 @@ if(!isClientLogin && !isAdminLogin){
 
     function siteLabel(site){
       return site.name || site.site_name || "Unnamed Site";
+    }
+
+    function displaySiteLabel(site){
+      const org = organizations.find(item => item.id === site.organization_id);
+      return org ? `${organizationLabel(org)} — ${siteLabel(site)}` : siteLabel(site);
     }
 
     function organizationLabel(org){
@@ -1908,8 +1896,7 @@ if(!isClientLogin && !isAdminLogin){
     }
 
     async function loadCurrentUser(){
-      const isAdminLogin = hasAdminAccess();
-
+      verifiedPlatformAdmin = false;
       const { data, error } = await client.auth.getUser();
 
       if(error){
@@ -1927,21 +1914,15 @@ if(!isClientLogin && !isAdminLogin){
         localStorage.setItem("activeOrganizationId", "fa0dd58e-c164-48b8-8e82-f9abd2d0c6b2");
       }
 
-      if(!currentUser && isAdminLogin){
-        currentUser = {
-          id: "admin-session",
-          email: "admin@washtrac.local",
-          is_admin_session: true
-        };
-        return currentUser;
-      }
-
       if(!currentUser){
         localStorage.removeItem("washtracLoggedIn");
         window.location.replace("login.html");
         return null;
       }
 
+      const adminResult = await client.from("admin_users").select("user_id").eq("user_id", currentUser.id).limit(1);
+      verifiedPlatformAdmin = !adminResult.error && !!adminResult.data?.length;
+      document.querySelectorAll(".admin-only-link").forEach(link => link.style.display = verifiedPlatformAdmin ? "block" : "none");
       return currentUser;
     }
 
@@ -2090,7 +2071,7 @@ if(!isClientLogin && !isAdminLogin){
             assignments.push({
               ...related,
               organization_id: related.organization_id || row.organization_id || null,
-              member_role: row.role || "owner"
+              member_role: row.role || "viewer"
             });
           }
         });
@@ -2286,7 +2267,7 @@ if(!isClientLogin && !isAdminLogin){
 
         const siteInvites = pendingInvites.filter(invite => invite.site_id === site.id);
         const siteMembers = acceptedMembers.filter(member => member.site_id === site.id);
-        const manager = canManageSite(site);
+        const manager = canManageSite(site) && !isDemoUser;
 
         const invitesHtml = siteInvites.length
           ? siteInvites.map(invite => {
@@ -2335,13 +2316,13 @@ if(!isClientLogin && !isAdminLogin){
           <div class="site-card">
             <div class="site-card-top">
               <div>
-                <div class="site-name">${escapeText(siteLabel(site))}</div>
+                <div class="site-name">${escapeText(displaySiteLabel(site))}</div>
                 <div class="site-meta">${metaParts.length ? escapeText(metaParts.join(" • ")) : "No location details"}</div>
                 <div class="site-meta">Site ID: ${escapeText(site.id)}</div>
               </div>
               <div class="site-card-actions">
                 <div class="pill">${escapeText(site.member_role || "site")}</div>
-                <button class="danger" style="padding:8px 11px; font-size:12px;" onclick="deleteSite('${escapeText(site.id)}')">Delete Site</button>
+                ${manager ? `<button class="danger" style="padding:8px 11px; font-size:12px;" onclick="deleteSite('${escapeText(site.id)}')">Delete Site</button>` : ""}
               </div>
             </div>
 
@@ -2367,7 +2348,7 @@ if(!isClientLogin && !isAdminLogin){
               </div>
             </div>
 
-            <div class="invite-box" style="margin-top:0; padding-top:0; border-top:none; margin-bottom:16px;">
+            <div ${manager ? "" : "hidden"} class="invite-box" style="margin-top:0; padding-top:0; border-top:none; margin-bottom:16px;">
               <h4>Link Site Pair Code</h4>
               <div class="invite-grid">
                 <div class="field full-mobile">
@@ -2389,7 +2370,7 @@ if(!isClientLogin && !isAdminLogin){
               <h4>Paired Keypads</h4>
               <div class="mini-list">${renderSiteDevices(site.id)}</div>
 
-              <div class="invite-box" style="margin-top:12px;">
+              <div ${manager ? "" : "hidden"} class="invite-box" style="margin-top:12px;">
                 <h4>Link Keypad To This Site</h4>
                 <div class="invite-grid">
                   <div class="field full-mobile">
@@ -2412,7 +2393,7 @@ if(!isClientLogin && !isAdminLogin){
             <h4>Linked Users</h4>
             <div class="mini-list">${membersHtml}</div>
 
-            <div class="invite-box">
+            <div ${manager ? "" : "hidden"} class="invite-box">
               <h4>Invite User</h4>
               <div class="invite-grid">
                 <div class="field full-mobile">
@@ -2565,6 +2546,7 @@ if(!isClientLogin && !isAdminLogin){
       clearStatus();
 
       const organization_id = document.getElementById("organizationSelect").value;
+      if(!hasAdminAccess() && !creatableOrgIds.has(organization_id)){ setStatus("You cannot add sites to this organization.", "bad"); return; }
       const name = document.getElementById("siteName").value.trim();
       const city = document.getElementById("siteCity").value.trim();
       const state = document.getElementById("siteState").value.trim();
@@ -2967,6 +2949,7 @@ if(!isClientLogin && !isAdminLogin){
         return;
       }
 
+      if(!canManageSite(site)){ setStatus("Only owner/admin users can delete sites.", "bad"); return; }
       const siteName = siteLabel(site);
 
       const assignedDevices = currentDevices.filter(device =>
@@ -3188,9 +3171,15 @@ if(!isClientLogin && !isAdminLogin){
     });
 
     window.onload = async function(){
-      await loadCurrentUser();
+      if(!await loadCurrentUser()) return;
       await acceptPendingInvitesForCurrentUser();
       await loadOrganizations();
+      const assignments = await client.from("user_sites").select("organization_id,role,can_view_all_sites").eq("user_id",currentUser.id);
+      creatableOrgIds = new Set((assignments.data || []).filter(row => row.can_view_all_sites === true && ["owner","admin"].includes(row.role)).map(row => row.organization_id));
+      const orgSelect = document.getElementById("organizationSelect");
+      const updateAddSite = () => { document.getElementById("addSiteButton").disabled = isDemoUser || !(hasAdminAccess() || creatableOrgIds.has(orgSelect.value)); };
+      orgSelect.addEventListener("change",updateAddSite);
+      updateAddSite();
       await loadSites();
     };
   </script>
