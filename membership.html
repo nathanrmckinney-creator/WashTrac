@@ -802,29 +802,7 @@
 </head>
 
 <body>
-<script>
-function hasAdminAccess(){
-  return sessionStorage.getItem("washtracAdmin") === "yes" ||
-         localStorage.getItem("washtracAdmin") === "yes";
-}
 
-if(sessionStorage.getItem("washtracAdmin") === "yes"){
-  localStorage.setItem("washtracAdmin", "yes");
-}
-
-const isClientLogin = localStorage.getItem("washtracLoggedIn") === "yes";
-const isAdminLogin = hasAdminAccess();
-
-if(!isClientLogin && !isAdminLogin){
-  window.location.replace("login.html");
-}
-
-document.addEventListener("DOMContentLoaded", function(){
-  document.querySelectorAll(".admin-only-link").forEach(link => {
-    link.style.display = hasAdminAccess() ? "block" : "none";
-  });
-});
-</script>
 
 <div class="mobile-topbar">
   <div class="mobile-logo">
@@ -1134,15 +1112,6 @@ let currentMembershipActivityPage = 1;
 const MEMBERSHIP_ACTIVITY_PAGE_SIZE = 20;
 const revealedMembershipActivityRows = new Set();
 
-window.addEventListener("pageshow", function(){
-  const isClientLogin = localStorage.getItem("washtracLoggedIn") === "yes";
-  const isAdminLogin = hasAdminAccess();
-
-  if(!isClientLogin && !isAdminLogin){
-    window.location.replace("login.html");
-  }
-});
-
 function getMembershipActivityRowKey(row, index = 0){
   return String(row.id || `${row.wash_time || row.created_at || "row"}-${row.membership_id || "member"}-${row.code || "code"}-${index}`);
 }
@@ -1208,11 +1177,11 @@ function toggleMembershipCodeReveal(rowId){
 }
 
 function getActiveSiteId(){
-  return currentSiteId || localStorage.getItem("activeSiteId") || "";
+  return currentSiteId || "";
 }
 
 function getActiveOrganizationId(){
-  return currentOrganizationId || localStorage.getItem("activeOrganizationId") || "";
+  return currentOrganizationId || "";
 }
 
 function todayDateString(){
@@ -1438,118 +1407,66 @@ function openMembersPage(){
 
 async function loadSites(){
   const select = document.getElementById("siteSwitcher");
-  if(!select) return "";
-
-  select.innerHTML = `<option>Loading sites...</option>`;
-
-  const { data: authData } = await client.auth.getUser();
-  isDemoUser = !!authData?.user && authData.user.id === DEMO_USER_ID;
-
-  const demoNotice = document.getElementById("demoModeNotice");
-  if(demoNotice) demoNotice.style.display = isDemoUser ? "block" : "none";
-
-  if(isDemoUser){
-    const { data: demoSite, error: demoSiteError } = await client
-      .from("sites")
-      .select("*")
-      .eq("id", DEMO_SITE_ID)
-      .maybeSingle();
-
-    if(demoSiteError || !demoSite){
-      console.log("Demo site load error:", demoSiteError);
-      select.innerHTML = `<option value="">Demo site unavailable</option>`;
-      return "";
-    }
-
-    allSites = [demoSite];
-    currentSiteId = DEMO_SITE_ID;
-    currentOrganizationId = DEMO_ORG_ID;
-    localStorage.setItem("activeSiteId", DEMO_SITE_ID);
-    localStorage.setItem("washtracActiveSiteId", DEMO_SITE_ID);
-    localStorage.setItem("activeOrganizationId", DEMO_ORG_ID);
-    select.innerHTML = `<option value="${DEMO_SITE_ID}">${escapeText(demoSite.name || "WashTrac Demo Facility")}</option>`;
-    select.value = DEMO_SITE_ID;
-    select.disabled = true;
-    return DEMO_SITE_ID;
-  }
-
-  const { data, error } = await client
-    .from("sites")
-    .select("*")
-    .order("name", { ascending:true });
-
-  if(error){
-    console.log("Sites load error:", error);
-    select.innerHTML = `<option value="">Error loading sites</option>`;
-    localStorage.removeItem("activeSiteId");
-    localStorage.removeItem("activeOrganizationId");
-    currentSiteId = null;
-    currentOrganizationId = null;
-    return "";
-  }
-
-  allSites = data || [];
-
-  if(!allSites.length){
-    select.innerHTML = `<option value="">No sites found</option>`;
-    localStorage.removeItem("activeSiteId");
-    localStorage.removeItem("activeOrganizationId");
-    currentSiteId = null;
-    currentOrganizationId = null;
-    return "";
-  }
-
-  select.innerHTML = allSites.map(site => {
-    return `<option value="${escapeText(site.id)}">${escapeText(site.name || site.site_name || "Unnamed Site")}</option>`;
-  }).join("");
-
   const saved = localStorage.getItem("activeSiteId") || localStorage.getItem("washtracActiveSiteId");
-  const exists = saved && allSites.some(site => site.id === saved);
-  const activeSite = exists ? allSites.find(site => site.id === saved) : allSites[0];
-
-  currentSiteId = activeSite.id;
-  currentOrganizationId = activeSite.organization_id || activeSite.org_id || activeSite.company_id || null;
-
+  allSites = []; currentSiteId = null; currentOrganizationId = null;
+  const fail = message => {
+    select.replaceChildren(new Option(message, ""));
+    select.disabled = true;
+    ["activeSiteId", "washtracActiveSiteId", "activeOrganizationId"].forEach(k => localStorage.removeItem(k));
+    return "";
+  };
+  const {data: authData, error: authError} = await client.auth.getUser();
+  if(authError || !authData?.user){
+    fail("Sign in required"); window.location.replace("login.html"); return "";
+  }
+  const user = authData.user;
+  isDemoUser = user.id === DEMO_USER_ID;
+  document.getElementById("demoModeNotice").style.display = isDemoUser ? "block" : "none";
+  const admin = isDemoUser ? null : await client.from("admin_users").select("user_id").eq("user_id", user.id).maybeSingle();
+  const verifiedAdmin = !!admin?.data && !admin.error;
+  document.querySelectorAll(".admin-only-link").forEach(link => link.style.display = verifiedAdmin ? "block" : "none");
+  let query = client.from("sites").select("*");
+  if(isDemoUser){
+    query = query.eq("id", DEMO_SITE_ID).eq("organization_id", DEMO_ORG_ID);
+  }else if(!verifiedAdmin){
+    const results = await Promise.all([
+      client.from("user_sites").select("site_id").eq("user_id", user.id),
+      client.from("user_site_access").select("site_id").eq("user_id", user.id),
+      client.from("site_members").select("site_id").eq("user_id", user.id)
+    ]);
+    const ids = [...new Set(results.flatMap(r => r.error ? [] : (r.data || [])).map(r => r.site_id).filter(Boolean))];
+    if(!ids.length) return fail("No assigned sites");
+    query = query.in("id", ids);
+  }
+  const {data, error} = await query.order("name", {ascending:true});
+  if(error) return fail("Error loading sites");
+  allSites = (data || []).filter(site => site.id && site.organization_id);
+  if(!allSites.length) return fail("No assigned sites");
+  select.replaceChildren(...allSites.map(site => new Option(site.name || site.site_name || "Unnamed Site", site.id)));
+  const active = allSites.find(site => site.id === saved) || allSites[0];
+  currentSiteId = active.id; currentOrganizationId = active.organization_id;
   localStorage.setItem("activeSiteId", currentSiteId);
   localStorage.setItem("washtracActiveSiteId", currentSiteId);
-
-  if(currentOrganizationId){
-    localStorage.setItem("activeOrganizationId", currentOrganizationId);
-  }else{
-    localStorage.removeItem("activeOrganizationId");
-  }
-
-  select.value = currentSiteId;
+  localStorage.setItem("activeOrganizationId", currentOrganizationId);
+  select.value = currentSiteId; select.disabled = isDemoUser;
   return currentSiteId;
 }
 
 async function switchSite(siteId){
-  if(!siteId) return;
-
-  currentSiteId = siteId;
-  localStorage.setItem("activeSiteId", siteId);
-
-  const activeSite = allSites.find(site => site.id === siteId);
-
-  if(activeSite){
-    currentOrganizationId = activeSite.organization_id || activeSite.org_id || activeSite.company_id || null;
-    if(currentOrganizationId) localStorage.setItem("activeOrganizationId", currentOrganizationId);
-  }else{
-    const { data, error } = await client
-      .from("sites")
-      .select("*")
-      .eq("id", siteId)
-      .maybeSingle();
-
-    if(!error && data){
-      currentOrganizationId = data.organization_id || data.org_id || data.company_id || null;
-      if(currentOrganizationId) localStorage.setItem("activeOrganizationId", currentOrganizationId);
-    }
-  }
-
-  clearStatus();
-  await loadMembershipPage();
-  await loadMembershipReportSchedule();
+  const active = allSites.find(site => site.id === siteId);
+  const select = document.getElementById("siteSwitcher");
+  if(!active || loadInProgress || isDemoUser){ select.value = currentSiteId || ""; return; }
+  select.disabled = true;
+  closeEditMember();
+  currentSiteId = active.id; currentOrganizationId = active.organization_id;
+  localStorage.setItem("activeSiteId", currentSiteId);
+  localStorage.setItem("washtracActiveSiteId", currentSiteId);
+  localStorage.setItem("activeOrganizationId", currentOrganizationId);
+  allMembers = []; allMembershipActivity = []; lastRenderedMembers = [];
+  revealedMembershipActivityRows.clear();
+  resetEmpty(); clearStatus();
+  try { await loadMembershipPage(); await loadMembershipReportSchedule(); }
+  finally { select.disabled = false; }
 }
 
 async function fetchMembers(orgId){
@@ -2733,6 +2650,8 @@ document.addEventListener("click", function(event){
     }
   });
 });
+
+window.addEventListener("pageshow", event => { if(event.persisted) window.location.reload(); });
 
 window.onload = async function(){
   document.getElementById("startDateInput").value = todayDateString();
