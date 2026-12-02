@@ -325,83 +325,14 @@ function setupInviteMode(){
 }
 
 async function acceptInviteForUser(user){
-  if(!user || !inviteCode) return { ok:false, skipped:true };
-
-  const invitedEmail = normalizeEmail(inviteEmail || user.email);
-
-  const { data: invite, error: inviteError } = await client
-    .from("site_invites")
-    .select("*")
-    .eq("invite_code", inviteCode)
-    .eq("email", invitedEmail)
-    .is("accepted_at", null)
-    .maybeSingle();
-
-  if(inviteError){
-    return { ok:false, message:inviteError.message };
-  }
-
-  if(!invite){
-    return { ok:false, message:"Invite not found or already accepted." };
-  }
-
-  if(invite.expires_at && new Date(invite.expires_at) < new Date()){
-    return { ok:false, message:"This invite has expired." };
-  }
-
-  const { data: existingAccess, error: existingError } = await client
-    .from("user_site_access")
-    .select("id")
-    .eq("user_id", user.id)
-    .eq("site_id", invite.site_id)
-    .limit(1);
-
-  if(existingError){
-    return { ok:false, message:existingError.message };
-  }
-
-  if(!existingAccess || !existingAccess.length){
-    let accessResult = await client
-      .from("user_site_access")
-      .insert([{
-        user_id:user.id,
-        site_id:invite.site_id,
-        role:invite.role || "viewer",
-        email:invitedEmail
-      }]);
-
-    if(accessResult.error && String(accessResult.error.message || "").toLowerCase().includes("email")){
-      accessResult = await client
-        .from("user_site_access")
-        .insert([{
-          user_id:user.id,
-          site_id:invite.site_id,
-          role:invite.role || "viewer"
-        }]);
-    }
-
-    if(accessResult.error){
-      return { ok:false, message:accessResult.error.message };
-    }
-  }
-
-  const { error: acceptError } = await client
-    .from("site_invites")
-    .update({
-      accepted_at:new Date().toISOString(),
-      accepted_by:user.id
-    })
-    .eq("id", invite.id);
-
-  if(acceptError){
-    return { ok:false, message:acceptError.message };
-  }
-
+  if(!user || !inviteCode) return {ok:false, skipped:true};
+  const {data,error} = await client.rpc("accept_site_invitation", {p_invite_code:inviteCode});
+  if(error || !data?.ok) return {ok:false,message:error?.message || "Invitation unavailable. Sign in with the invited email or request a new invitation."};
+  const siteId = data.site_ids[0];
   localStorage.setItem("washtracLoggedIn", "yes");
-  localStorage.setItem("activeSiteId", invite.site_id);
-  localStorage.setItem("selectedSiteId", invite.site_id);
-
-  return { ok:true, site_id:invite.site_id };
+  localStorage.setItem("activeSiteId", siteId);
+  localStorage.setItem("selectedSiteId", siteId);
+  return {ok:true,site_id:siteId};
 }
 
 function showSignupConfirmation(message){
