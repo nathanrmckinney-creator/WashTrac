@@ -2717,60 +2717,31 @@ async function deleteDepartment(){
       return "";
     }
 
-    // Customer ownership/onboarding creates the primary assignment in
-    // user_sites. Read that table first; user_site_access is a legacy
-    // fallback for older assignments.
-    const primary = await client
-      .from("user_sites")
-      .select(`
-        site_id,
-        organization_id,
-        can_view_all_sites,
-        sites (*)
-      `)
-      .eq("user_id", userData.user.id);
+    // Owned and invited assignments are additive, not alternatives.
+    const [primary, invited] = await Promise.all([
+      client.from("user_sites")
+        .select("site_id, organization_id, can_view_all_sites, sites(*)")
+        .eq("user_id", userData.user.id),
+      client.from("user_site_access")
+        .select("site_id, role, sites(*)")
+        .eq("user_id", userData.user.id)
+    ]);
 
-    if(primary.error){
-      console.log("Primary user_sites load error:", primary.error);
+    if(primary.error || invited.error){
+      console.error("Assigned sites load error:", primary.error, invited.error);
+      select.innerHTML = `<option value="">Error loading assigned sites</option>`;
+      return "";
     }
 
-    let assignmentRows = !primary.error && Array.isArray(primary.data)
-      ? primary.data
-      : [];
-
-    if(!assignmentRows.length){
-      const fallback = await client
-        .from("user_site_access")
-        .select(`
-          site_id,
-          role,
-          sites (*)
-        `)
-        .eq("user_id", userData.user.id);
-
-      if(fallback.error){
-        console.log("Legacy user_site_access load error:", fallback.error);
-        select.innerHTML = `<option value="">Error loading assigned sites</option>`;
-        return "";
-      }
-
-      assignmentRows = fallback.data || [];
+    const siteMap = new Map();
+    for(const row of [...(primary.data || []), ...(invited.data || [])]){
+      if(!row?.sites?.id) continue;
+      siteMap.set(row.sites.id, {
+        ...row.sites,
+        organization_id: row.sites.organization_id || row.organization_id || ""
+      });
     }
-
-    sites = assignmentRows
-      .map(row => {
-        if(!row || !row.sites || !row.sites.id) return null;
-        return {
-          ...row.sites,
-          organization_id:
-            row.organization_id ||
-            row.sites.organization_id ||
-            row.sites.org_id ||
-            row.sites.company_id ||
-            ""
-        };
-      })
-      .filter(Boolean);
+    sites = [...siteMap.values()];
 
     // Add the organization name to the dropdown when it is readable.
     const organizationIds = [...new Set(
