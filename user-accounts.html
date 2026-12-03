@@ -646,7 +646,8 @@
     @media(max-width:1200px){.table-wrap table{min-width:1050px !important;}.toolbar{grid-template-columns:repeat(2,minmax(0,1fr)) !important;}}
     @media(max-width:900px){.main{width:100%;max-width:100%;}.summary,.toolbar{grid-template-columns:1fr !important;}}
     @media(min-width:768px) and (max-width:900px) and (orientation:landscape){.main{width:calc(100% - 220px);}}
-  </style>
+   .fleet-table table{min-width:700px !important;table-layout:auto !important;} .fleet-table th{width:auto !important;} .fleet-table input[type=checkbox]{width:18px;height:18px;accent-color:#2563eb;} #fleetInstall:disabled{opacity:.45;cursor:not-allowed;}
+</style>
 </head>
 
 <body>
@@ -767,6 +768,20 @@ if(!hasAdminSession){
       </div>
     </div>
 
+    <div class="card" id="fleetOta" hidden>
+      <h3>Software Updates</h3>
+      <div class="actions" style="align-items:end">
+        <div class="field" style="flex:1;min-width:180px"><label for="fleetRelease">Release Version</label><select id="fleetRelease" onchange="renderFleet()"></select></div>
+        <button class="secondary" onclick="loadFleet()">Refresh</button>
+        <button class="secondary" onclick="selectFleet(true)">Select All Eligible</button>
+        <button class="secondary" onclick="selectFleet(false)">Clear Selection</button>
+        <button id="fleetInstall" class="success" onclick="dispatchFleet()" disabled>Queue Update</button>
+      </div>
+      <p id="fleetNotes" class="note" style="white-space:pre-wrap"></p>
+      <div class="table-wrap fleet-table"><table><thead><tr><th>Select</th><th>Customer / Site</th><th>Serial</th><th>Current Version</th><th>Connection</th><th>Update Status</th></tr></thead><tbody id="fleetRows"></tbody></table></div>
+      <div id="fleetStatus" class="status show" role="status"></div>
+      <p class="note">Offline keypads remain queued until they reconnect. Installation waits for a safe idle state. Do not power off during installation.</p>
+    </div>
     <div class="card">
       <h3>All User Accounts</h3>
 
@@ -1781,6 +1796,44 @@ async function loadUserAccountsPage(){
   renderAccounts();
 
   setStatus(`Loaded ${accountRows.length} account/device rows.`, "success");
+  await loadFleet();
+}
+
+
+let fleetReleases=[], fleetDevices=[], fleetCommands=[], fleetSelected=new Set(), fleetBusy=false, fleetAuthorized=false;
+const fleetOpen=['pending','processing','running','in_progress'];
+function fleetStatus(message){document.getElementById('fleetStatus').textContent=message;}
+function fleetRelease(){return fleetReleases.find(r=>String(r.id)===document.getElementById('fleetRelease').value);}
+function fleetNewer(target,current){
+  if(!/^\d+\.\d+\.\d+$/.test(target||'')||!/^\d+\.\d+\.\d+$/.test(current||''))return false;
+  const a=target.split('.').map(Number),b=current.split('.').map(Number);
+  for(let i=0;i<3;i++){if(a[i]!==b[i])return a[i]>b[i];}return false;
+}
+function fleetCommand(d){return fleetCommands.find(c=>c.device_id===d.id&&fleetOpen.includes(c.status))||fleetCommands.find(c=>c.device_id===d.id);}
+function fleetEligible(d){const r=fleetRelease();return !!r&&fleetNewer(r.version,getDeviceVersion(d))&&!fleetOpen.includes(fleetCommand(d)?.status);}
+function renderFleet(){
+ const r=fleetRelease(); document.getElementById('fleetNotes').textContent=r?String(r.release_notes||''): 'Select a release.';
+ fleetSelected=new Set([...fleetSelected].filter(id=>fleetDevices.some(d=>d.id===id&&fleetEligible(d))));
+ document.getElementById('fleetRows').innerHTML=fleetDevices.map((d,i)=>{const site=allSites.find(s=>s.id===d.site_id),c=fleetCommand(d),online=isDeviceOnline(d);const status=c?`${c.status==='pending'&&!online?'Queued — offline':c.status} ${c.payload?.version||''}${c.result_message?' — '+c.result_message:''}`:'No update queued';return `<tr><td><input type="checkbox" aria-label="Select keypad ${escapeText(getDeviceSerial(d))}" ${fleetSelected.has(d.id)?'checked':''} ${!fleetEligible(d)||fleetBusy?'disabled':''} onchange="toggleFleet(${i},this.checked)"></td><td>${escapeText(accountNameFromSite(site))}<div class="small">${escapeText(siteName(site))}</div></td><td>${escapeText(getDeviceSerial(d))}</td><td>${escapeText(getDeviceVersion(d)||'Unknown')}</td><td><span class="tag ${online?'online':'offline'}">${online?'Online':'Offline'}</span></td><td>${escapeText(status)}</td></tr>`;}).join('')||'<tr><td colspan="6">No eligible registered keypads found.</td></tr>';
+ document.getElementById('fleetInstall').disabled=fleetBusy||!fleetAuthorized||!fleetSelected.size;
+ document.getElementById('fleetInstall').textContent=`Queue Update (${fleetSelected.size})`;
+}
+function toggleFleet(i,checked){const d=fleetDevices[i];if(d&&fleetEligible(d)){if(checked)fleetSelected.add(d.id);else fleetSelected.delete(d.id);}renderFleet();}
+function selectFleet(all){fleetSelected=new Set(all?fleetDevices.filter(fleetEligible).map(d=>d.id):[]);renderFleet();}
+async function fleetFetch(table,configure){let rows=[];for(let offset=0;;offset+=500){const {data,error}=await configure(client.from(table).select('*')).range(offset,offset+499);if(error)throw error;rows.push(...data);if(data.length<500)return rows;}}
+async function loadFleet(){
+ if(fleetBusy)return;fleetBusy=true;fleetAuthorized=false;renderFleet();
+ try{const {data:{user},error}=await client.auth.getUser();if(error||!user)throw Error('Authenticated admin required.');const {data:admin,error:ae}=await client.from('admin_users').select('user_id').eq('user_id',user.id).maybeSingle();if(ae||!admin)throw Error('Platform admin authorization could not be verified.');
+ const [releases,devices,commands]=await Promise.all([fleetFetch('software_releases',q=>q.eq('is_active',true).order('id')),fleetFetch('devices',q=>q.eq('is_retired',false).order('id')),fleetFetch('device_commands',q=>q.eq('command','update_software').order('created_at',{ascending:false}).order('id'))]);
+ fleetReleases=releases.filter(r=>/^\d+\.\d+\.\d+$/.test(r.version)&&/^[a-f0-9]{64}$/i.test(r.checksum||'')).sort((a,b)=>b.version.localeCompare(a.version,undefined,{numeric:true}));fleetDevices=devices.filter(d=>d.site_id&&d.is_demo!==true&&allSites.some(s=>s.id===d.site_id&&s.is_demo!==true));fleetCommands=commands;
+ const select=document.getElementById('fleetRelease'),previous=select.value;select.innerHTML='<option value="">Select release...</option>'+fleetReleases.map(r=>`<option value="${escapeText(r.id)}">${escapeText(r.version)}</option>`).join('');if(fleetReleases.some(r=>String(r.id)===previous))select.value=previous;
+ fleetAuthorized=true;document.getElementById('fleetOta').hidden=false;fleetStatus(`${fleetDevices.length} registered keypads. Select a release and target devices.`);
+ }catch(e){fleetStatus(e.message||'Unable to load fleet.');document.getElementById('fleetOta').hidden=false;}finally{fleetBusy=false;renderFleet();}
+}
+async function dispatchFleet(){
+ if(fleetBusy||!fleetAuthorized)return;const r=fleetRelease(),targets=fleetDevices.filter(d=>fleetSelected.has(d.id)&&fleetEligible(d));if(!r||!targets.length)return;
+ if(!confirm(`Queue version ${r.version} for ${targets.length} keypad(s), including offline devices?`))return;
+ fleetBusy=true;renderFleet();let message='';try{const {data:{user},error}=await client.auth.getUser();if(error||!user)throw Error('Sign in again.');const rows=targets.map(d=>({device_id:d.id,site_id:d.site_id,command:'update_software',status:'pending',created_by:user.id,payload:{version:r.version,checksum:r.checksum,release_id:r.id}}));const {error:insertError}=await client.from('device_commands').insert(rows);if(insertError)throw insertError;fleetSelected.clear();message=`Queued ${rows.length} update(s).`; }catch(e){message=`Queue request not confirmed: ${e.message||'Unknown error'}. Refresh before retrying.`;}finally{fleetBusy=false;await loadFleet();fleetStatus(message);}
 }
 
 window.addEventListener("load", loadUserAccountsPage);
