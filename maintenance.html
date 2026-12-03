@@ -1487,7 +1487,7 @@ if(!hasAdminSession){
 
         <div class="field">
           <label for="targetDevice">Target Device</label>
-          <select id="targetDevice" onchange="renderSoftwareUpdateDetails(); renderManualLteControls(); loadInputConfigurations(true)"><option value="">Online visible devices only</option></select>
+          <select id="targetDevice" onchange=" renderManualLteControls(); loadInputConfigurations(true)"><option value="">Online visible devices only</option></select>
         </div>
 
         <div class="field" style="margin-top:12px;">
@@ -1543,88 +1543,6 @@ if(!hasAdminSession){
           Needed backend/agent support on Keypad: the Pi/Keypad must poll <span class="inline-code">device_commands</span>, execute allowed commands, then update command status.
         </div>
       </div>
-    </div>
-
-    <div class="card">
-      <h3>Software Updates</h3>
-
-      <div class="grid-3">
-        <div class="network-card">
-          <h4>
-            Current Device Versions
-            <span id="softwareVersionTag" class="tag">Unknown</span>
-          </h4>
-          <div id="softwareCurrentVersions" class="network-meta">Load devices to view current versions.</div>
-        </div>
-
-        <div class="network-card">
-          <h4>
-            Available Release
-            <span id="softwareReleaseTag" class="tag">Not Loaded</span>
-          </h4>
-
-          <div class="field">
-            <label for="softwareReleaseSelect">Release Version</label>
-            <select id="softwareReleaseSelect" onchange="renderSoftwareUpdateDetails()">
-              <option value="">Loading releases...</option>
-            </select>
-          </div>
-
-          <div id="softwareReleaseDetails" class="network-meta">No software release selected.</div>
-
-          <div class="actions">
-            <button class="secondary" type="button" onclick="toggleSoftwareChangelog()">View Changelog</button>
-          </div>
-
-          <div id="softwareChangelog" class="software-changelog-wrap">No changelog loaded.</div>
-        </div>
-
-        <div class="network-card">
-          <h4>
-            Deployment Scope
-            <span id="softwareScopeTag" class="tag">Online Only</span>
-          </h4>
-
-          <div class="field">
-            <label for="softwareUpdateScope">Install To</label>
-            <select id="softwareUpdateScope" onchange="renderSoftwareUpdateDetails()">
-              <option value="selected">Selected Keypad</option>
-              <option value="site_online">All online Keypads at this site</option>
-              <option value="visible_online">All visible online Keypads</option>
-            </select>
-          </div>
-
-          <div class="field" style="margin-top:12px;">
-            <label for="softwareTargetDevice">Update This Keypad</label>
-            <select id="softwareTargetDevice" onchange="syncSoftwareTargetToCommandTarget(); renderSoftwareUpdateDetails();">
-              <option value="">Select one online Keypad...</option>
-            </select>
-          </div>
-
-          <div class="actions">
-            <button class="success" type="button" onclick="installSoftwareUpdate()">Install Update</button>
-            <button class="secondary" type="button" onclick="loadSoftwareReleases()">Refresh Releases</button>
-          </div>
-
-          <div class="note">
-            Software updates queue <span class="inline-code">update_software</span>. The Keypad uses its secure GitHub token locally, downloads the latest private release, verifies it, installs it, restarts, and reports the result.
-          </div>
-        </div>
-      </div>
-
-      <div class="software-progress-wrap">
-        <div class="software-progress-title">
-          <span>Update Progress</span>
-          <span id="softwareProgressTag" class="tag">Idle</span>
-        </div>
-        <div id="softwareProgressSummary" class="network-meta">No active software update.</div>
-        <div class="software-progress-bar">
-          <div id="softwareProgressFill" class="software-progress-fill"></div>
-        </div>
-        <div id="softwareProgressSteps" class="software-progress-steps"></div>
-      </div>
-
-      <div id="softwareUpdateStatus" class="status"></div>
     </div>
 
     <div class="card">
@@ -1709,8 +1627,8 @@ let quietRefreshTimer = null;
 let quietRefreshInProgress = false;
 let ownershipCandidateUsers = [];
 let userEmailById = {};
-let softwareReleases = [];
-let selectedSoftwareRelease = null;
+
+
 
 const MAINTENANCE_PAGE_SIZE = 20;
 let currentCodesPage = 1;
@@ -4756,42 +4674,8 @@ function renderTargetDeviceSelect(){
     select.value = "";
   }
 
-  renderSoftwareTargetDeviceSelect(onlineDevices);
-  renderSoftwareUpdateDetails();
-}
-
-function renderSoftwareTargetDeviceSelect(onlineDevices = null){
-  const select = document.getElementById("softwareTargetDevice");
-  if(!select) return;
-
-  const previousValue = select.value || document.getElementById("targetDevice")?.value || "";
-  const devices = onlineDevices || uniqueDevicesById(visibleDevices || []).filter(isDeviceOnline);
-
-  let html = `<option value="">Select one online Keypad...</option>`;
-
-  devices.forEach(device => {
-    const version = getDeviceVersion(device);
-    html += `<option value="${escapeText(device.id)}">${escapeText(getDeviceName(device))} — ${escapeText(getDeviceSerial(device))} — v${escapeText(version)}</option>`;
-  });
-
-  select.innerHTML = html;
-
-  if(devices.length === 1){
-    select.value = devices[0].id;
-  }else if(previousValue && devices.some(device => String(device.id || "") === String(previousValue))){
-    select.value = previousValue;
-  }else{
-    select.value = "";
-  }
-}
-
-function syncSoftwareTargetToCommandTarget(){
-  const softwareTarget = document.getElementById("softwareTargetDevice");
-  const commandTarget = document.getElementById("targetDevice");
-
-  if(softwareTarget && commandTarget){
-    commandTarget.value = softwareTarget.value || "";
-  }
+  
+  
 }
 
 function getOpenCommandsForDevice(deviceId){
@@ -4851,7 +4735,7 @@ async function deleteDeviceRecord(deviceId, serialText = ""){
     setStatus(`Cannot remove device: ${removalState.reason}.`, "warn");
     renderDevices();
     renderCommands();
-    renderSoftwareUpdateDetails();
+    
     updateInputStatusFromLoadedDevices();
     renderSummary();
     return;
@@ -5002,7 +4886,7 @@ function renderCommands(){
   });
 
   renderMaintenancePagination("commandsPagination", recentCommands.length, currentCommandsPage, "setCommandsPage");
-  renderSoftwareUpdateProgress();
+  
 }
 
 function selectDevice(deviceId){
@@ -5013,7 +4897,7 @@ function selectDevice(deviceId){
   if(softwareTarget) softwareTarget.value = deviceId;
   const softwareScope = document.getElementById("softwareUpdateScope");
   if(softwareScope) softwareScope.value = "selected";
-  renderSoftwareUpdateDetails();
+  
   window.scrollTo({top:0,behavior:"smooth"});
 }
 
@@ -5335,448 +5219,6 @@ async function queueCommandForVisible(command, askConfirm=true, extraPayload={})
 }
 
 
-function setSoftwareUpdateStatus(message,tone=""){
-  const box=document.getElementById("softwareUpdateStatus");
-  if(!box) return;
-  box.innerText=message;
-  box.className="status show";
-  if(tone) box.classList.add(tone);
-}
-
-function clearSoftwareUpdateStatus(){
-  const box=document.getElementById("softwareUpdateStatus");
-  if(!box) return;
-  box.innerText="";
-  box.className="status";
-}
-
-function normalizeVersionText(value){
-  return String(value || "").trim();
-}
-
-function compareReleaseVersions(a,b){
-  const va = normalizeVersionText(a?.version || a?.release_version || "");
-  const vb = normalizeVersionText(b?.version || b?.release_version || "");
-  return vb.localeCompare(va, undefined, { numeric:true, sensitivity:"base" });
-}
-
-function getReleaseVersion(release){
-  return normalizeVersionText(release?.version || release?.release_version || release?.name || "");
-}
-
-function getReleaseUrl(release){
-  return normalizeVersionText(release?.package_url || release?.download_url || release?.url || release?.file_url || "");
-}
-
-function getReleaseChecksum(release){
-  return normalizeVersionText(release?.checksum || release?.sha256 || release?.sha256_checksum || "");
-}
-
-function getReleaseNotes(release){
-  return String(release?.release_notes || release?.notes || release?.description || "").trim();
-}
-
-function getLatestSoftwareRelease(){
-  const active = (softwareReleases || []).filter(release => release.is_active !== false);
-  if(!active.length) return null;
-  return [...active].sort(compareReleaseVersions)[0];
-}
-
-async function loadSoftwareReleases(){
-  clearSoftwareUpdateStatus();
-
-  const select = document.getElementById("softwareReleaseSelect");
-  if(select) select.innerHTML = `<option value="">Loading releases...</option>`;
-
-  const { data, error } = await client
-    .from("software_releases")
-    .select("*")
-    .eq("is_active", true)
-    .order("created_at", { ascending:false })
-    .limit(50);
-
-  if(error){
-    console.log("Software releases load error:", error);
-    softwareReleases = [];
-    selectedSoftwareRelease = null;
-
-    if(select) select.innerHTML = `<option value="">No releases available</option>`;
-    renderSoftwareUpdateDetails();
-    setSoftwareUpdateStatus("Could not load software releases. Make sure the software_releases table exists and has at least one active release.", "warn");
-    return [];
-  }
-
-  softwareReleases = data || [];
-  selectedSoftwareRelease = getLatestSoftwareRelease();
-
-  if(select){
-    if(!softwareReleases.length){
-      select.innerHTML = `<option value="">No active releases</option>`;
-    }else{
-      select.innerHTML = softwareReleases.map(release => {
-        const version = getReleaseVersion(release);
-        const required = release.is_required === true ? " — Required" : "";
-        return `<option value="${escapeText(release.id || version)}">${escapeText(version || "Unnamed Release")}${required}</option>`;
-      }).join("");
-
-      if(selectedSoftwareRelease){
-        select.value = selectedSoftwareRelease.id || getReleaseVersion(selectedSoftwareRelease);
-      }
-    }
-  }
-
-  renderSoftwareUpdateDetails();
-  return softwareReleases;
-}
-
-function getSelectedSoftwareRelease(){
-  const select = document.getElementById("softwareReleaseSelect");
-  const selectedValue = String(select?.value || "");
-  return (softwareReleases || []).find(release => {
-    return String(release.id || "") === selectedValue || getReleaseVersion(release) === selectedValue;
-  }) || selectedSoftwareRelease || null;
-}
-
-function getSoftwareUpdateTargets(){
-  const scope = document.getElementById("softwareUpdateScope")?.value || "selected";
-
-  if(scope === "selected"){
-    const targetDeviceId =
-      document.getElementById("softwareTargetDevice")?.value ||
-      document.getElementById("targetDevice")?.value ||
-      "";
-
-    if(targetDeviceId){
-      const device = allDevices.find(item => String(item.id || "") === String(targetDeviceId));
-      return device && isDeviceOnline(device) ? [device] : [];
-    }
-
-    const onlineDevices = uniqueDevicesById(visibleDevices || []).filter(isDeviceOnline);
-    if(onlineDevices.length === 1) return onlineDevices;
-
-    return [];
-  }
-
-  if(scope === "site_online"){
-    const siteId = selectedSite();
-    if(!siteId) return [];
-    return uniqueDevicesById(allDevices || [])
-      .filter(device => String(device.site_id || "") === String(siteId))
-      .filter(isDeviceOnline);
-  }
-
-  return getCommandTargetDevices();
-}
-
-function getReleaseNotesHtml(notes){
-  const clean = String(notes || "").trim();
-  if(!clean) return "No release notes provided.";
-
-  return clean
-    .split(/\r?\n/)
-    .map(line => escapeText(line))
-    .join("<br>");
-}
-
-function getReleaseChangelog(release){
-  return String(
-    release?.changelog ||
-    release?.change_log ||
-    release?.release_notes ||
-    release?.notes ||
-    release?.description ||
-    ""
-  ).trim();
-}
-
-function toggleSoftwareChangelog(){
-  const box = document.getElementById("softwareChangelog");
-  if(!box) return;
-  box.classList.toggle("show");
-}
-
-function getSoftwareCommandPayload(cmd){
-  const raw = cmd?.payload;
-  if(!raw) return {};
-  if(typeof raw === "object") return raw;
-  try{
-    return JSON.parse(raw);
-  }catch(err){
-    return {};
-  }
-}
-
-function getSoftwareUpdateCommandsForTargets(targets, release){
-  const targetIds = new Set((targets || []).map(device => String(device.id || "")));
-  const version = getReleaseVersion(release);
-
-  return (recentCommands || []).filter(cmd => {
-    if(String(cmd.command || "") !== "update_software") return false;
-    if(targetIds.size && !targetIds.has(String(cmd.device_id || ""))) return false;
-
-    const payload = getSoftwareCommandPayload(cmd);
-    const cmdVersion = normalizeVersionText(payload.version || payload.release_version || "");
-    if(version && cmdVersion && cmdVersion !== version) return false;
-
-    return true;
-  });
-}
-
-function getSoftwareProgressFromCommands(commands){
-  const updateCommands = commands || [];
-
-  if(!updateCommands.length){
-    return {
-      stageIndex:0,
-      tone:"",
-      label:"Idle",
-      summary:"No active software update.",
-      percent:0,
-      failed:false,
-      complete:false
-    };
-  }
-
-  const newest = [...updateCommands].sort((a,b) => new Date(b.created_at || 0) - new Date(a.created_at || 0))[0];
-  const status = String(newest.status || "pending").toLowerCase();
-  const message = String(newest.result_message || newest.message || newest.error || "").toLowerCase();
-
-  if(["failed","error"].includes(status) || message.includes("fail") || message.includes("error")){
-    return {
-      stageIndex:5,
-      tone:"red",
-      label:"Failed",
-      summary:newest.result_message || newest.message || newest.error || "Software update failed.",
-      percent:100,
-      failed:true,
-      complete:false
-    };
-  }
-
-  if(["complete","completed","done"].includes(status) || message.includes("complete") || message.includes("success")){
-    return {
-      stageIndex:5,
-      tone:"green",
-      label:"Complete",
-      summary:newest.result_message || newest.message || "Software update complete.",
-      percent:100,
-      failed:false,
-      complete:true
-    };
-  }
-
-  let stageIndex = 1;
-  let label = "Queued";
-
-  if(message.includes("download")){
-    stageIndex = 2;
-    label = "Downloading";
-  }else if(message.includes("install") || ["running","processing","in_progress"].includes(status)){
-    stageIndex = 3;
-    label = "Installing";
-  }else if(message.includes("reboot") || message.includes("restart")){
-    stageIndex = 4;
-    label = "Rebooting";
-  }else if(message.includes("wait") || message.includes("heartbeat") || message.includes("online")){
-    stageIndex = 5;
-    label = "Waiting for Keypad";
-  }
-
-  const percentByStage = [0,16,36,58,78,90];
-
-  return {
-    stageIndex,
-    tone:"yellow",
-    label,
-    summary:newest.result_message || newest.message || `${label} software update command.`,
-    percent:percentByStage[stageIndex] || 16,
-    failed:false,
-    complete:false
-  };
-}
-
-function renderSoftwareUpdateProgress(){
-  const tag = document.getElementById("softwareProgressTag");
-  const summary = document.getElementById("softwareProgressSummary");
-  const fill = document.getElementById("softwareProgressFill");
-  const stepsBox = document.getElementById("softwareProgressSteps");
-
-  if(!tag || !summary || !fill || !stepsBox) return;
-
-  const release = getSelectedSoftwareRelease();
-  const targets = getSoftwareUpdateTargets();
-  const commands = getSoftwareUpdateCommandsForTargets(targets, release);
-  const progress = getSoftwareProgressFromCommands(commands);
-  const steps = ["Queued","Downloading","Installing","Rebooting","Waiting","Complete"];
-
-  tag.className = `tag ${progress.tone || ""}`;
-  tag.innerText = progress.label;
-  summary.innerHTML = escapeText(progress.summary);
-  fill.style.width = `${progress.percent}%`;
-
-  stepsBox.innerHTML = steps.map((step, index) => {
-    let cls = "software-step";
-
-    if(progress.failed && index === steps.length - 1){
-      cls += " failed";
-    }else if(progress.complete){
-      cls += " done";
-    }else if(index < progress.stageIndex){
-      cls += " done";
-    }else if(index === progress.stageIndex){
-      cls += " active";
-    }
-
-    return `<div class="${cls}">${escapeText(step)}</div>`;
-  }).join("");
-}
-
-function renderSoftwareUpdateDetails(){
-  const release = getSelectedSoftwareRelease();
-  const versionBox = document.getElementById("softwareCurrentVersions");
-  const versionTag = document.getElementById("softwareVersionTag");
-  const releaseTag = document.getElementById("softwareReleaseTag");
-  const details = document.getElementById("softwareReleaseDetails");
-  const changelog = document.getElementById("softwareChangelog");
-  const scopeTag = document.getElementById("softwareScopeTag");
-
-  const onlineDevices = uniqueDevicesById(allDevices || []).filter(isDeviceOnline);
-  const versionCounts = new Map();
-
-  onlineDevices.forEach(device => {
-    const version = normalizeVersionText(getDeviceVersion(device)) || "Unknown";
-    versionCounts.set(version, (versionCounts.get(version) || 0) + 1);
-  });
-
-  if(versionBox){
-    if(!onlineDevices.length){
-      versionBox.innerHTML = `No online Keypads found.`;
-    }else{
-      versionBox.innerHTML = Array.from(versionCounts.entries()).map(([version,count]) => {
-        return `<div><strong>${escapeText(version)}</strong> — ${count} online Keypad${count===1?"":"s"}</div>`;
-      }).join("");
-    }
-  }
-
-  if(versionTag){
-    versionTag.className = `tag ${onlineDevices.length ? "green" : "yellow"}`;
-    versionTag.innerText = onlineDevices.length ? `${onlineDevices.length} Online` : "No Online";
-  }
-
-  if(!release){
-    if(releaseTag){
-      releaseTag.className = "tag yellow";
-      releaseTag.innerText = "No Release";
-    }
-    if(details) details.innerHTML = "No active software release is available.";
-    if(changelog) changelog.innerHTML = "No changelog loaded.";
-    if(scopeTag) scopeTag.innerText = "Online Only";
-    renderSoftwareUpdateProgress();
-    return;
-  }
-
-  const version = getReleaseVersion(release);
-  const url = getReleaseUrl(release);
-  const checksum = getReleaseChecksum(release);
-  const notes = getReleaseNotes(release);
-  const changeLogText = getReleaseChangelog(release);
-  const targets = getSoftwareUpdateTargets();
-  const softwareTargetSelect = document.getElementById("softwareTargetDevice");
-  const softwareScopeValue = document.getElementById("softwareUpdateScope")?.value || "selected";
-
-  if(softwareTargetSelect){
-    softwareTargetSelect.disabled = softwareScopeValue !== "selected";
-  }
-
-  if(releaseTag){
-    releaseTag.className = `tag ${url ? "green" : "yellow"}`;
-    releaseTag.innerText = version || "Release";
-  }
-
-  if(scopeTag){
-    scopeTag.className = `tag ${targets.length ? "green" : "yellow"}`;
-    scopeTag.innerText = `${targets.length} Target${targets.length===1?"":"s"}`;
-  }
-
-  if(details){
-    details.innerHTML = `
-      <div><strong>Version:</strong> ${escapeText(version || "-")}</div>
-      <div><strong>URL:</strong> ${url ? `<span class="inline-code">${escapeText(url)}</span>` : `<span class="tag yellow">Missing URL</span>`}</div>
-      <div><strong>Checksum:</strong> ${checksum ? `<span class="inline-code">${escapeText(checksum)}</span>` : `<span class="muted">Not provided</span>`}</div>
-      <div class="software-release-notes"><strong>Release Notes</strong><br>${getReleaseNotesHtml(notes)}</div>
-    `;
-  }
-
-  if(changelog){
-    changelog.innerHTML = `
-      <strong>${escapeText(version || "Selected Release")}</strong>
-      <br><br>${getReleaseNotesHtml(changeLogText)}
-    `;
-  }
-
-  renderSoftwareUpdateProgress();
-}
-
-async function installSoftwareUpdate(){
-  clearStatus();
-  clearSoftwareUpdateStatus();
-  closeMenus();
-
-  const release = getSelectedSoftwareRelease();
-
-  if(!release){
-    setSoftwareUpdateStatus("Select an active software release first.", "warn");
-    return;
-  }
-
-  const version = getReleaseVersion(release);
-  const url = getReleaseUrl(release);
-  const checksum = getReleaseChecksum(release);
-  const notes = getReleaseNotes(release);
-  const targets = getSoftwareUpdateTargets();
-
-  if(!version){
-    setSoftwareUpdateStatus("Selected software release is missing a version.", "error");
-    return;
-  }
-
-  if(!url){
-    setSoftwareUpdateStatus("Selected software release is missing a package URL.", "error");
-    return;
-  }
-
-  if(!targets.length){
-    setSoftwareUpdateStatus("No online target devices found. Select one online device or choose an online deployment scope.", "warn");
-    return;
-  }
-
-  const targetNames = targets.map(device => `${getDeviceName(device)} (${getDeviceSerial(device)})`).join(", ");
-  const confirmed = confirm(`Install ${version} on ${targets.length} online Keypad${targets.length===1?"":"s"}?\n\n${targetNames}`);
-  if(!confirmed) return;
-
-  const payload = {
-    version,
-    url,
-    package_url:url,
-    checksum:checksum || null,
-    release_id:release.id || null,
-    release_notes:notes || null,
-    is_required:release.is_required === true,
-    requested_at:new Date().toISOString()
-  };
-
-  setSoftwareUpdateStatus(`Queueing software update ${version} for ${targets.length} Keypad${targets.length===1?"":"s"}...`, "warn");
-  const queued = await queueCommandForDevices("update_software", targets, payload);
-
-  if(queued){
-    setSoftwareUpdateStatus(`Software update ${version} queued for ${targets.length} Keypad${targets.length===1?"":"s"}. Watch Update Progress below for status.`, "success");
-  }
-
-  await loadRecentCommands();
-  renderCommands();
-  renderSoftwareUpdateDetails();
-}
-
 function openCustomerView(page){
   const siteId = selectedSite();
   if(siteId){
@@ -5798,12 +5240,12 @@ async function loadMaintenancePage(showLoading=true){
   await loadDeviceLogs();
   await loadRelayOutputAssignments();
   await loadInputConfigurations(true);
-  await loadSoftwareReleases();
+
   await loadOrganizationOwnerTool();
 
   renderDevices();
   renderCommands();
-  renderSoftwareUpdateDetails();
+  
   renderNetworkSupport();
 
   if(showLoading) clearStatus();
@@ -5821,7 +5263,7 @@ async function quietRefreshMaintenance(){
     await loadDeviceLogs();
     renderDevices();
     renderCommands();
-    renderSoftwareUpdateDetails();
+    
   }catch(err){
     console.log("Quiet maintenance refresh error:", err);
   }finally{
