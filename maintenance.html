@@ -989,6 +989,17 @@ tbody tr:hover{background:rgba(37,99,235,.08);}
 }
 
 
+
+    .thermal-card{max-width:760px;padding:14px 18px!important;}
+    .thermal-head,.thermal-reading,.thermal-stats{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:space-between;}
+    .thermal-head h3{margin:0!important;font-size:15px;}
+    .thermal-head select{width:auto;max-width:100%;font-size:13px;padding:7px;}
+    .thermal-reading{margin-top:12px;justify-content:flex-start;}
+    #thermalValue{font-size:28px;font-weight:900;}
+    #thermalChart{display:block;width:100%;height:125px;margin:8px 0;}
+    .thermal-stats{font-size:12px;color:#94a3b8;}
+    #thermalFlags,#thermalUpdated,#thermalHistoryNote{font-size:12px;color:#94a3b8;margin-top:6px;}
+
 </style>
 </head>
 
@@ -1118,6 +1129,15 @@ if(!hasAdminSession){
       <div class="note">
         Select a site first. All support tools below apply to the selected customer site unless a tool says “all visible.”
       </div>
+    </div>
+
+    <div class="card thermal-card">
+      <div class="thermal-head"><h3>Controller Temperature</h3><select id="thermalDevice" aria-label="Temperature keypad" onchange="renderThermalPanel(true)"></select></div>
+      <div class="thermal-reading"><strong id="thermalValue">Not Available</strong><span id="thermalCelsius" class="muted"></span><span id="thermalStatus" class="tag">Unknown</span></div>
+      <svg id="thermalChart" viewBox="0 0 600 125" role="img" aria-label="Temperature over the last 24 hours"></svg>
+      <div class="thermal-stats"><span id="thermalMin">Min —</span><span id="thermalAvg">Avg —</span><span id="thermalMax">Max —</span></div>
+      <div id="thermalHistoryNote">Last 24 hours · 5-minute samples</div>
+      <div id="thermalFlags"></div><div id="thermalUpdated"></div>
     </div>
 
     <div class="card">
@@ -4788,6 +4808,77 @@ async function deleteDeviceRecord(deviceId, serialText = ""){
   renderSummary();
 }
 
+
+let thermalHistoryId = "", thermalHistoryAt = 0, thermalRequest = 0;
+let thermalHistoryRows = [];
+function drawThermalHistory(rows){
+  const svg = document.getElementById("thermalChart");
+  const now = Date.now(), start = now-86400000;
+  const points = rows.map(r=>({t:Date.parse(r.sample_at),v:r.cpu_temp_c==null?NaN:Number(r.cpu_temp_c)*1.8+32}))
+    .filter(r=>Number.isFinite(r.v)&&r.t>=start&&r.t<=now).sort((a,b)=>a.t-b.t);
+  const vals=points.map(p=>p.v);
+  const fmt=v=>v.toFixed(1)+"°F";
+  document.getElementById("thermalMin").textContent="Min "+(vals.length?fmt(Math.min(...vals)):"—");
+  document.getElementById("thermalAvg").textContent="Avg "+(vals.length?fmt(vals.reduce((a,b)=>a+b,0)/vals.length):"—");
+  document.getElementById("thermalMax").textContent="Max "+(vals.length?fmt(Math.max(...vals)):"—");
+  if(!points.length){svg.innerHTML='<text x="300" y="65" text-anchor="middle" fill="#94a3b8" font-size="13">No recorded temperature history yet</text>';return;}
+  const lo=Math.floor((Math.min(...vals)-5)/10)*10, hi=Math.max(lo+20,Math.ceil((Math.max(...vals)+5)/10)*10);
+  const x=t=>45+(t-start)/86400000*545, y=v=>100-(v-lo)/(hi-lo)*90;
+  let markup="";
+  for(let i=0;i<=3;i++){
+    const v=lo+(hi-lo)*i/3, yy=y(v);
+    markup+=`<line x1="45" x2="590" y1="${yy}" y2="${yy}" stroke="#334155"/><text x="40" y="${yy+4}" text-anchor="end" fill="#94a3b8" font-size="10">${Math.round(v)}°F</text>`;
+  }
+  for(let i=0;i<=4;i++) markup+=`<text x="${45+i*545/4}" y="119" text-anchor="${i===0?"start":i===4?"end":"middle"}" fill="#94a3b8" font-size="10">${i===4?"Now":24-i*6+"h ago"}</text>`;
+  let d="";
+  points.forEach((p,i)=>{d+=(i===0||p.t-points[i-1].t>600000?"M":"L")+x(p.t).toFixed(2)+" "+y(p.v).toFixed(2)+" ";});
+  markup+=`<path d="${d}" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linejoin="round"/>`;
+  points.forEach(p=>{markup+=`<circle cx="${x(p.t)}" cy="${y(p.v)}" r="1.8" fill="#38bdf8"><title>${fmt(p.v)} · ${escapeText(new Date(p.t).toLocaleString("en-US",{timeZone:"America/Chicago"}))} CT</title></circle>`;});
+  svg.innerHTML=markup;
+}
+async function renderThermalPanel(force=false){
+  const select=document.getElementById("thermalDevice");
+  const previous=select.value;
+  const devices=visibleDevices.filter(d=>!d.is_retired&&(!selectedSite()||d.site_id===selectedSite()));
+  const options=devices.map(d=>`<option value="${escapeText(d.id)}">${escapeText(getDeviceName(d)+" · "+getDeviceSerial(d))}</option>`).join("");
+  if(select.dataset.options!==options){select.innerHTML=options||'<option value="">No devices</option>';select.dataset.options=options;if(devices.some(d=>d.id===previous))select.value=previous;}
+  const device=devices.find(d=>d.id===select.value);
+  const id=device?.id||"", changed=id!==thermalHistoryId;
+  const temp=device?.cpu_temp_c==null?NaN:Number(device.cpu_temp_c);
+  const stamp=Date.parse(device?.cpu_temp_updated_at||"");
+  const stale=!Number.isFinite(stamp)||Date.now()-stamp>180000;
+  const flags=device?.cpu_throttled==null?null:Number(device.cpu_throttled);
+  const status=document.getElementById("thermalStatus");
+  document.getElementById("thermalValue").textContent=Number.isFinite(temp)?(temp*1.8+32).toFixed(1)+"°F":"Not Available";
+  document.getElementById("thermalCelsius").textContent=Number.isFinite(temp)?temp.toFixed(1)+"°C":"";
+  status.textContent=!Number.isFinite(temp)?"Not Available":stale?"Stale":temp>=80?"Critical":temp>=75?"High":flags===null?"Flags unknown":flags&15?"Hardware warning":"Normal";
+  status.className="tag "+(!Number.isFinite(temp)?"":stale?"yellow":temp>=80?"red":temp>=75||flags===null||(flags&15)?"yellow":"green");
+  const labels=["Undervoltage","Frequency capped","Throttling","Soft temperature limit"];
+  const active=flags===null?[]:labels.filter((_,i)=>flags&(1<<i));
+  const past=flags===null?[]:labels.filter((_,i)=>flags&(1<<(i+16)));
+  document.getElementById("thermalFlags").textContent=flags===null?"Hardware flags unavailable":(stale?"Last reported: ":"")+"Active: "+(active.join(", ")||"None")+" · Since boot: "+(past.join(", ")||"None");
+  document.getElementById("thermalUpdated").textContent=Number.isFinite(stamp)?"Last temperature: "+new Date(stamp).toLocaleString("en-US",{timeZone:"America/Chicago"})+" CT":"No temperature reported";
+  if(changed){thermalHistoryId=id;thermalHistoryAt=0;thermalHistoryRows=[];thermalRequest++;drawThermalHistory([]);}
+  if(!id)return;
+  if(!force&&Date.now()-thermalHistoryAt<300000){drawThermalHistory(thermalHistoryRows);return;}
+  thermalHistoryAt=Date.now();
+  const request=++thermalRequest;
+  const note=document.getElementById("thermalHistoryNote");
+  note.textContent="Loading 24-hour history…";
+  try{
+    const {data,error}=await client.from("device_thermal_history").select("sample_at,cpu_temp_c").eq("device_id",id).gte("sample_at",new Date(Date.now()-86400000).toISOString()).order("sample_at").limit(300);
+    if(request!==thermalRequest||select.value!==id)return;
+    if(error)throw error;
+    thermalHistoryRows=data||[];
+    drawThermalHistory(thermalHistoryRows);
+    note.textContent="Last 24 hours · 5-minute samples · gaps indicate missing readings";
+  }catch(e){
+    if(request!==thermalRequest)return;
+    note.textContent="Temperature history unavailable; retrying on refresh.";
+    thermalHistoryAt=Date.now()-270000;
+  }
+}
+
 function renderDevices(){
   const tbody=document.getElementById("devicesTableBody");
   const search=document.getElementById("deviceSearch").value.trim().toLowerCase();
@@ -4804,6 +4895,7 @@ function renderDevices(){
     return true;
   });
 
+  void renderThermalPanel();
   tbody.innerHTML="";
 
   if(!visibleDevices.length){
